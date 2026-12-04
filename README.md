@@ -21,7 +21,7 @@ npm uninstall -g brain-muscle
 
 ```bash
 npm install -g --install-links "https://github.com/Dont-Do-it-Now/Brain-Muscle"
-codex plugin marketplace add "$(npm root -g)/brain-muscle"
+codex plugin marketplace add "$(npm root -g)/brain-muscle/plugins"
 codex plugin add brain-muscle@brain-muscle-local
 ```
 
