@@ -9,7 +9,7 @@
   },
   "scripts": {
     "prepare": "npm run build",
-    "build": "tsc && node scripts/package-plugin.mjs",
+    "build": "node ./node_modules/typescript/bin/tsc && node scripts/package-plugin.mjs",
     "build:native": "node scripts/build-native.mjs",
     "build:windows": "npm run build:native && npm run build",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
