@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "sessionStart": [{ "type": "command", "command": "node <PLUGIN_ROOT>/scripts/codex-session-hook.mjs session_start", "timeout": 5 }],
+    "sessionEnd": [{ "type": "command", "command": "node <PLUGIN_ROOT>/scripts/codex-session-hook.mjs session_end", "timeout": 3 }],
+    "userPromptSubmit": [{ "type": "command", "command": "node <PLUGIN_ROOT>/scripts/codex-session-hook.mjs user_prompt_submit", "timeout": 5 }],
+    "stop": [{ "type": "command", "command": "node <PLUGIN_ROOT>/scripts/codex-session-hook.mjs stop", "timeout": 5 }],
+    "preToolUse": [{ "type": "command", "command": "node <PLUGIN_ROOT>/scripts/native-hook.mjs codex PreToolUse", "timeout": 5 }],
+    "postToolUse": [{ "type": "command", "command": "node <PLUGIN_ROOT>/scripts/native-hook.mjs codex PostToolUse", "timeout": 5 }]
+  }
+}

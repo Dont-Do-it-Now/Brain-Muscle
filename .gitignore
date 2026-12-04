@@ -12,3 +12,6 @@ AGENTS.md
 PROGRESS.md
 capability-matrix.md
 *.log
+.bm/
+node_modules/
+dist/

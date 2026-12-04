@@ -1,37 +1,11 @@
 {
-  "name": "brain-muscle",
-  "version": "0.1.1",
-  "description": "Claude Code / Codex CLI 독립 플러그인 — 모델 라우팅, 컨텍스트 최적화, quota resume",
+  "name": "@brain-muscle/cli",
+  "version": "0.1.0",
+  "description": "Brain & Muscle CLI for recoverable context optimization and provider-aware agent control",
   "type": "module",
-  "files": [
-    "dist/",
-    "scripts/",
-    "plugins/"
-  ],
-  "bin": {
-    "bm": "./dist/cli.js",
-    "brain-muscle": "./dist/setup.js"
-  },
-  "scripts": {
-    "build": "node ./node_modules/typescript/bin/tsc && node scripts/package-plugin.mjs",
-    "build:native": "node scripts/build-native.mjs",
-    "build:windows": "npm run build:native && npm run build",
-    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
-    "dev": "tsc --watch"
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
-    "jest": "^29.0.0",
-    "@jest/globals": "^29.0.0",
-    "ts-jest": "^29.0.0",
-    "typescript": "^5.0.0"
-  },
-  "jest": {
-    "preset": "ts-jest/presets/default-esm",
-    "testEnvironment": "node",
-    "extensionsToTreatAsEsm": [".ts"],
-    "moduleNameMapper": {
-      "^(\\.{1,2}/.*)\\.js$": "$1"
-    }
-  }
+  "license": "Apache-2.0",
+  "bin": { "bm": "src/cli.mjs" },
+  "scripts": { "build": "node scripts/build.mjs", "test": "node --test tests/*.test.mjs" },
+  "engines": { "node": ">=18" },
+  "files": ["src", "scripts", "skills", ".codex", ".codex-plugin", ".claude-plugin", "plugins", "config.schema.json", "LICENSE", "NOTICE", "README.md"]
 }

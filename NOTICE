@@ -1,0 +1,7 @@
+Brain & Muscle
+Copyright 2026 Reizeo
+
+Brain & Muscle의 구조와 로컬 복구 가능한 컨텍스트 처리 경계는
+Julius Brussee의 Caveman 프로젝트(https://github.com/JuliusBrussee/caveman)의
+Apache-2.0 라이선스 하에 공개된 구조와 문서를 참고하여 별도 구현되었습니다.
+Brain & Muscle은 Caveman의 상표, 명령어, 인증정보 또는 서비스에 의존하지 않습니다.
