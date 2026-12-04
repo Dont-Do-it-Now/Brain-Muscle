@@ -3,11 +3,17 @@
   "version": "0.1.0",
   "description": "Claude Code / Codex CLI 독립 플러그인 — 모델 라우팅, 컨텍스트 최적화, quota resume",
   "type": "module",
+  "files": [
+    "dist/",
+    "scripts/",
+    "plugins/"
+  ],
   "bin": {
     "bm": "./dist/cli.js",
     "brain-muscle": "./dist/setup.js"
   },
   "scripts": {
+    "prepare": "node -e \"require('fs').existsSync('dist/hook.js')||process.exit(1)\"",
     "build": "node ./node_modules/typescript/bin/tsc && node scripts/package-plugin.mjs",
     "build:native": "node scripts/build-native.mjs",
     "build:windows": "npm run build:native && npm run build",
