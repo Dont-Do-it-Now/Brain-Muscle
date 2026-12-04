@@ -98,10 +98,7 @@ function removeHooks(settings, shouldRemove) {
 }
 
 function cleanupHooks(settings) {
-  return removeHooks(settings, (command) =>
-    command.includes("brain-muscle") && /dist[\\/]hook\.js/.test(command)
-    || command.toLowerCase().includes("caveman-blocks")
-  );
+  return removeHooks(settings, (command) => isBrainMuscleHook(command));
 }
 
 const p = settingsPath();

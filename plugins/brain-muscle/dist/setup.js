@@ -102,8 +102,8 @@ function uninstallHooks(settings) {
     return settings;
 }
 function cleanupHooks(settings) {
-    settings = removeHooks(settings, (command) => isBrainMuscleHook(command) || /caveman-blocks/i.test(command ?? ""));
-    console.log("[brain-muscle] Brain Muscle 및 caveman 훅 정리 완료");
+    settings = removeHooks(settings, (command) => isBrainMuscleHook(command));
+    console.log("[brain-muscle] Brain Muscle 훅 정리 완료");
     return install(settings);
 }
 const p = settingsPath();
