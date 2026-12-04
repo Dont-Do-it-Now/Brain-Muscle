@@ -1,8 +1,5 @@
 {
-  "name": "brain-muscle-local",
-  "interface": {
-    "displayName": "Brain Muscle"
-  },
+  "name": "brain-muscle",
   "plugins": [
     {
       "name": "brain-muscle",

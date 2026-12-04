@@ -22,9 +22,8 @@ npm uninstall -g brain-muscle
 **Codex plugin**
 
 ```bash
-codex plugin marketplace add "Dont-Do-it-Now/Brain-Muscle" --ref master --sparse plugins/brain-muscle
-codex plugin list   # check the marketplace name
-codex plugin add brain-muscle@<marketplace-name>
+codex plugin marketplace add "Dont-Do-it-Now/Brain-Muscle" --ref master
+codex plugin add brain-muscle@brain-muscle
 ```
 
 Then activate the plugin in Codex and approve the hooks in `/hooks`.
