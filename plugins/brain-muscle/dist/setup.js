@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 const uninstall = process.argv.includes("--uninstall");
+const cleanup = process.argv.includes("--cleanup");
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hookScript = path.join(projectRoot, "dist", "hook.js");
 const hookCommand = `node "${hookScript}"`;
@@ -59,6 +60,7 @@ function validateHookArrays(settings) {
     }
 }
 function install(settings) {
+    settings = removeHooks(settings, (command) => isBrainMuscleHook(command));
     if (!settings.hooks)
         settings.hooks = {};
     for (const event of ["SessionStart", "PreToolUse", "UserPromptSubmit", "Stop"]) {
@@ -74,14 +76,17 @@ function install(settings) {
     }
     return settings;
 }
-function uninstallHooks(settings) {
+function isBrainMuscleHook(command) {
+    return Boolean(command && (command === hookCommand || /brain-muscle[\\/]dist[\\/]hook\.js/i.test(command)));
+}
+function removeHooks(settings, shouldRemove) {
     if (!settings.hooks)
         return settings;
     for (const event of Object.keys(settings.hooks)) {
         settings.hooks[event] = settings.hooks[event].flatMap((group) => {
             if (!Array.isArray(group.hooks))
                 return [group];
-            const hooks = group.hooks.filter((hook) => hook.command !== hookCommand);
+            const hooks = group.hooks.filter((hook) => !shouldRemove(hook.command));
             return hooks.length > 0 ? [{ ...group, hooks }] : [];
         });
         if (settings.hooks[event].length === 0)
@@ -89,8 +94,17 @@ function uninstallHooks(settings) {
     }
     if (Object.keys(settings.hooks).length === 0)
         delete settings.hooks;
+    return settings;
+}
+function uninstallHooks(settings) {
+    settings = removeHooks(settings, (command) => isBrainMuscleHook(command));
     console.log("[brain-muscle] 훅 제거 완료");
     return settings;
+}
+function cleanupHooks(settings) {
+    settings = removeHooks(settings, (command) => isBrainMuscleHook(command) || /caveman-blocks/i.test(command ?? ""));
+    console.log("[brain-muscle] Brain Muscle 및 caveman 훅 정리 완료");
+    return install(settings);
 }
 const p = settingsPath();
 if (fs.existsSync(p)) {
@@ -101,7 +115,7 @@ if (fs.existsSync(p)) {
 try {
     let settings = loadSettings(p);
     validateHookArrays(settings);
-    settings = uninstall ? uninstallHooks(settings) : install(settings);
+    settings = uninstall ? uninstallHooks(settings) : cleanup ? cleanupHooks(settings) : install(settings);
     saveSettings(p, settings);
     console.log(`[brain-muscle] settings.json 갱신: ${p}`);
 }

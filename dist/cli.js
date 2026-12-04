@@ -203,7 +203,7 @@ function cmdGuard() {
         return;
     }
     console.log(`ctx ${usage.percentage}% — handoff 필요 (임계치 ${limit}% 도달)`);
-    const dir = path.join(process.cwd(), ".brain-muscle");
+    const dir = path.join(process.cwd(), ".bm");
     fs.mkdirSync(dir, { recursive: true });
     const safeId = usage.sessionId.replace(/[^a-zA-Z0-9._-]/g, "_");
     const target = path.join(dir, `handoff-${safeId}.md`);
@@ -263,7 +263,7 @@ function cmdRecover(args) {
         return;
     }
     const root = path.resolve(process.cwd());
-    const dir = path.join(root, ".brain-muscle");
+    const dir = path.join(root, ".bm");
     const statusPath = path.join(dir, `run-${nonce}.json`);
     try {
         const status = JSON.parse(fs.readFileSync(statusPath, "utf8"));
@@ -276,7 +276,7 @@ function cmdRecover(args) {
         }
         const brainDir = fs.realpathSync(dir);
         if (!(brainDir === statusCwd || brainDir.startsWith(statusCwd + path.sep))) {
-            throw new Error(".brain-muscle 경로가 현재 작업 폴더 밖에 있습니다");
+            throw new Error(".bm 경로가 현재 작업 폴더 밖에 있습니다");
         }
         const snapshot = path.resolve(status.snapshot);
         const realRoot = fs.realpathSync(root);
@@ -436,7 +436,7 @@ function cmdHandoff(state, args) {
             if (!(realTarget === realCwd || realTarget.startsWith(realCwd + path.sep))) {
                 throw new Error("handoff 파일이 현재 작업 폴더 밖에 있습니다.");
             }
-            const bindingsDir = path.join(process.cwd(), ".brain-muscle", "bindings");
+            const bindingsDir = path.join(process.cwd(), ".bm", "bindings");
             fs.mkdirSync(bindingsDir, { recursive: true });
             const realBindings = fs.realpathSync(bindingsDir);
             const realRoot = fs.realpathSync(process.cwd());

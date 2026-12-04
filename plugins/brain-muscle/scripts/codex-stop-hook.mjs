@@ -72,7 +72,7 @@ function main() {
   if (!usage) return;
   const threshold = Number(process.env.BM_CONTEXT_THRESHOLD ?? "80");
   if (!Number.isFinite(threshold) || usage.percentage < threshold) return;
-  const dir = path.join(data.cwd || process.cwd(), ".brain-muscle");
+  const dir = path.join(data.cwd || process.cwd(), ".bm");
   fs.mkdirSync(dir, { recursive: true });
   const id = String(data.session_id).replace(/[^a-zA-Z0-9._-]/g, "_");
   const file = path.join(dir, `handoff-${id}.md`);

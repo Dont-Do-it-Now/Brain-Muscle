@@ -259,13 +259,13 @@ function writeSetupNotice(pluginRoot) {
 
 function handoffPath(cwd, sessionId) {
   const id = String(sessionId).replace(/[^a-zA-Z0-9._-]/g, "_");
-  return path.join(cwd, ".brain-muscle", `handoff-${id}.md`);
+  return path.join(cwd, ".bm", `handoff-${id}.md`);
 }
 
 function localBrainDir(cwd) {
   try {
     const root = fs.realpathSync(cwd);
-    const dir = path.join(cwd, ".brain-muscle");
+  const dir = path.join(cwd, ".bm");
     if (fs.existsSync(dir)) {
       if (!fs.statSync(dir).isDirectory()) return null;
     } else fs.mkdirSync(dir, { recursive: true });

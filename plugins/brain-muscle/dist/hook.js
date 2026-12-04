@@ -233,7 +233,7 @@ function atomicWrite(target, content) {
 function localBrainDir(cwd) {
     try {
         const root = fs.realpathSync(cwd);
-        const dir = path.join(cwd, ".brain-muscle");
+        const dir = path.join(cwd, ".bm");
         if (fs.existsSync(dir)) {
             if (!fs.statSync(dir).isDirectory())
                 return null;

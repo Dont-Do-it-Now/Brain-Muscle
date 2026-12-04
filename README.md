@@ -19,6 +19,14 @@ npx --yes "Dont-Do-it-Now/Brain-Muscle" --uninstall
 npm uninstall -g brain-muscle
 ```
 
+**Repair duplicate Claude hooks**
+
+```bash
+npx --yes "Dont-Do-it-Now/Brain-Muscle" --cleanup
+```
+
+`--cleanup`은 중복·이전 경로의 Brain Muscle 훅과 `caveman-blocks` 훅 등록만 제거한 뒤 Brain Muscle 훅 하나를 다시 등록합니다. caveman 프로그램 자체는 삭제하지 않습니다.
+
 **Codex plugin**
 
 ```bash

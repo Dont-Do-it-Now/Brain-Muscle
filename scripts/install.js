@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 
 const uninstall = process.argv.includes("--uninstall");
+const cleanup = process.argv.includes("--cleanup");
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const hookScript = path.join(projectRoot, "dist", "hook.js");
 const hookCommand = `node "${hookScript}"`;
@@ -37,6 +38,7 @@ function saveSettings(p, data) {
 }
 
 function install(settings) {
+  settings = removeHooks(settings, (command) => isBrainMuscleHook(command));
   if (!settings.hooks) settings.hooks = {};
   for (const event of ["SessionStart", "PreToolUse", "UserPromptSubmit", "Stop"]) {
     if (!settings.hooks[event]) settings.hooks[event] = [];
@@ -73,11 +75,19 @@ function validateHookArrays(settings) {
 }
 
 function uninstallHooks(settings) {
+  return removeHooks(settings, (command) => isBrainMuscleHook(command));
+}
+
+function isBrainMuscleHook(command) {
+  return command === hookCommand || command.includes("brain-muscle") && /dist[\\/]hook\.js/.test(command);
+}
+
+function removeHooks(settings, shouldRemove) {
   if (!settings.hooks) return settings;
   for (const event of Object.keys(settings.hooks)) {
     settings.hooks[event] = settings.hooks[event].flatMap((group) => {
       if (!Array.isArray(group.hooks)) return [group];
-      const hooks = group.hooks.filter((hook) => hook.command !== hookCommand);
+      const hooks = group.hooks.filter((hook) => typeof hook.command !== "string" || !shouldRemove(hook.command));
       return hooks.length > 0 ? [{ ...group, hooks }] : [];
     });
     if (settings.hooks[event].length === 0) delete settings.hooks[event];
@@ -85,6 +95,13 @@ function uninstallHooks(settings) {
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
   console.log("[brain-muscle] 훅 제거 완료");
   return settings;
+}
+
+function cleanupHooks(settings) {
+  return removeHooks(settings, (command) =>
+    command.includes("brain-muscle") && /dist[\\/]hook\.js/.test(command)
+    || command.toLowerCase().includes("caveman-blocks")
+  );
 }
 
 const p = settingsPath();
@@ -97,7 +114,8 @@ if (fs.existsSync(p)) {
 try {
   let settings = loadSettings(p);
   validateHookArrays(settings);
-  settings = uninstall ? uninstallHooks(settings) : install(settings);
+  settings = uninstall ? uninstallHooks(settings) : cleanup ? cleanupHooks(settings) : install(settings);
+  if (cleanup) settings = install(settings);
   saveSettings(p, settings);
   console.log(`[brain-muscle] settings.json 갱신: ${p}`);
 } catch (error) {
