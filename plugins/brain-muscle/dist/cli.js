@@ -541,6 +541,8 @@ function runTui(state) {
     }
     let current = state;
     let tab = "mode";
+    let modeCursor = current.mode - 1;
+    let resumeCursor = current.resume.enabled ? 0 : 1;
     const render = (s) => {
         const ctx = s.context.used_percentage != null
             ? `${s.context.used_percentage}% (${s.context.used_tokens ?? "?"}/${s.context.window_tokens ?? "?"})`
@@ -550,17 +552,26 @@ function runTui(state) {
         stdout.write(`  ${tab === "mode" ? "[Mode]" : " Mode "}    ${tab === "resume" ? "[Resume]" : " Resume "}    ${tab === "review" ? "[Review]" : " Review "}\n`);
         stdout.write(`${"─".repeat(60)}\n`);
         if (tab === "mode") {
-            stdout.write("  모델 라우팅 모드를 선택하세요. 선택 즉시 저장됩니다.\n\n");
-            for (const policy of Object.values(POLICIES)) {
+            stdout.write("  모델 라우팅 모드를 선택하세요. Enter로 저장됩니다.\n\n");
+            for (const [index, policy] of Object.values(POLICIES).entries()) {
                 const checked = s.mode === policy.mode ? "x" : " ";
-                stdout.write(`  [${checked}] ${policy.mode} - ${policy.label.padEnd(11)} ${policy.allowedTiers.join("/")} · effort ${policy.claudeEffort}\n`);
+                const focused = modeCursor === index;
+                const prefix = focused ? ">" : " ";
+                const line = `  ${prefix} [${checked}] ${policy.mode} - ${policy.label.padEnd(11)} ${policy.allowedTiers.join("/")} · effort ${policy.claudeEffort}`;
+                stdout.write(`${focused ? "\x1b[7m" : ""}${line}${focused ? "\x1b[0m" : ""}\n`);
                 stdout.write(`      ${policy.description}\n`);
             }
         }
         else if (tab === "resume") {
             stdout.write("  세션 자동 재개를 선택하세요.\n\n");
-            stdout.write(`  [${s.resume.enabled ? "x" : " "}] Resume 켜기\n`);
-            stdout.write(`  [${s.resume.enabled ? " " : "x"}] Resume 끄기\n`);
+            const resumeOptions = ["Resume 켜기", "Resume 끄기"];
+            resumeOptions.forEach((label, index) => {
+                const focused = resumeCursor === index;
+                const checked = s.resume.enabled === (index === 0) ? "x" : " ";
+                const prefix = focused ? ">" : " ";
+                const line = `  ${prefix} [${checked}] ${label}`;
+                stdout.write(`${focused ? "\x1b[7m" : ""}${line}${focused ? "\x1b[0m" : ""}\n`);
+            });
             stdout.write("\n  quota 발생 시 모델을 자동으로 바꾸지는 않습니다.\n");
         }
         else {
@@ -574,7 +585,7 @@ function runTui(state) {
         }
         stdout.write(`\n${"─".repeat(60)}\n`);
         stdout.write(`  status: ${s.status}    context: ${ctx}\n`);
-        stdout.write(`  [←/→/Tab] 탭 이동  [1-5] 모드 선택  [Space/r] Resume 전환  [q] 종료\n`);
+        stdout.write(`  [↑/↓] 이동  [Enter/Space] 선택  [←/→/Tab] 탭  [q] 종료\n`);
     };
     stdin.setRawMode(true);
     stdin.resume();
@@ -591,10 +602,39 @@ function runTui(state) {
             render(current);
             return;
         }
+        if (key === "\x1b[A" || key === "k") {
+            if (tab === "mode")
+                modeCursor = Math.max(0, modeCursor - 1);
+            if (tab === "resume")
+                resumeCursor = Math.max(0, resumeCursor - 1);
+            render(current);
+            return;
+        }
+        if (key === "\x1b[B" || key === "j") {
+            if (tab === "mode")
+                modeCursor = Math.min(4, modeCursor + 1);
+            if (tab === "resume")
+                resumeCursor = Math.min(1, resumeCursor + 1);
+            render(current);
+            return;
+        }
+        if (key === "\r" || key === "\n" || key === " ") {
+            if (tab === "mode") {
+                const mode = modeCursor + 1;
+                current = save({ ...current, mode, mode_explicit: true });
+            }
+            else if (tab === "resume") {
+                const enabled = resumeCursor === 0;
+                current = save({ ...current, resume: { ...current.resume, enabled } });
+            }
+            render(current);
+            return;
+        }
         if (key >= "1" && key <= "5") {
             const mode = parseMode(key);
             if (mode === null)
                 return;
+            modeCursor = mode - 1;
             current = save({ ...current, mode, mode_explicit: true });
             render(current);
             return;
