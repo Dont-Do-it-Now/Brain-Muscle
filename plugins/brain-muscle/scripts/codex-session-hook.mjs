@@ -549,6 +549,7 @@ function main() {
   const threshold = Number.isFinite(configuredThreshold) && configuredThreshold > 0 && configuredThreshold < 100
     ? configuredThreshold : 80;
   if (usage.percentage < threshold) { debugCode("below_threshold"); return; }
+  if (process.env.BM_AUTO_RUNNER !== "1") { debugCode("handoff_disabled"); return; }
   let file = null;
   try { file = writeObservation(cwd, sessionId, usage, record.excerpt, submittedPrompt); } catch { /* hook must fail-open */ }
   if (!file) { debugCode("handoff_write_failed"); return; }
