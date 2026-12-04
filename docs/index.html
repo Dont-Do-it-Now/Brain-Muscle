@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Brain Muscle — Claude Code & Codex 플러그인</title>
+  <meta name="description" content="Claude Code와 Codex를 위한 모델 라우팅, 컨텍스트 추적, 세션 handoff 플러그인">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.min.css">
+  <script src="https://code.iconify.design/iconify-icon/2.3.0/iconify-icon.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Pretendard', 'system-ui', 'sans-serif'] },
+          colors: {
+            accent: { DEFAULT: '#10b981', dark: '#059669', light: '#34d399' }
+          },
+          animation: {
+            'fade-up': 'fadeUp 0.6s ease forwards',
+            'float': 'float 4s ease-in-out infinite',
+          },
+          keyframes: {
+            fadeUp: { from: { opacity: '0', transform: 'translateY(1.5rem)' }, to: { opacity: '1', transform: 'translateY(0)' } },
+            float: { '0%,100%': { transform: 'translateY(0)' }, '50%': { transform: 'translateY(-8px)' } },
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * { word-break: keep-all; }
+    .grain { background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E"); }
+    .glass { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
+    .reveal { opacity: 0; transform: translateY(1.5rem); transition: opacity 0.6s ease, transform 0.6s ease; }
+    .reveal.visible { opacity: 1; transform: translateY(0); }
+    code, pre { font-family: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace; }
+    .terminal { background: #0d1117; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; }
+    .terminal-bar { background: #161b22; border-radius: 12px 12px 0 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 antialiased overflow-x-hidden">
+
+  <!-- Noise grain overlay -->
+  <div class="grain fixed inset-0 z-[60] pointer-events-none opacity-30"></div>
+
+  <!-- Navigation -->
+  <nav class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-full max-w-5xl px-4">
+    <div class="glass backdrop-blur-xl rounded-2xl px-6 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <div class="w-7 h-7 rounded-lg bg-accent flex items-center justify-center">
+          <iconify-icon icon="solar:brain-linear" class="text-zinc-950 text-sm"></iconify-icon>
+        </div>
+        <span class="font-bold text-sm tracking-tight">Brain Muscle</span>
+      </div>
+      <div class="hidden md:flex items-center gap-6 text-sm text-zinc-400">
+        <a href="#features" class="hover:text-zinc-100 transition-colors">기능</a>
+        <a href="#install" class="hover:text-zinc-100 transition-colors">설치</a>
+        <a href="#usage" class="hover:text-zinc-100 transition-colors">사용법</a>
+      </div>
+      <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank"
+         class="flex items-center gap-2 text-sm bg-zinc-800 hover:bg-zinc-700 px-4 py-2 rounded-xl transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
+        <iconify-icon icon="solar:github-linear"></iconify-icon>
+        GitHub
+      </a>
+    </div>
+  </nav>
+
+  <!-- Hero -->
+  <section class="min-h-[100dvh] flex items-center pt-24 pb-16">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-20 items-center">
+        <!-- Left: Text -->
+        <div>
+          <div class="inline-flex items-center gap-2 glass rounded-full px-4 py-2 text-sm text-accent mb-8">
+            <span class="w-1.5 h-1.5 rounded-full bg-accent animate-pulse"></span>
+            Claude Code + Codex CLI 플러그인
+          </div>
+          <h1 class="text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight leading-tight text-zinc-50 mb-6">
+            에이전트 세션을<br>
+            <span class="text-accent">직접 제어하세요</span>
+          </h1>
+          <p class="text-lg text-zinc-400 leading-relaxed max-w-[52ch] mb-10">
+            모델 라우팅 정책 설정, 컨텍스트 사용량 추적, 세션 handoff까지.
+            Claude Code와 Codex에서 동일한 CLI 한 줄로 작동합니다.
+          </p>
+          <div class="flex flex-col sm:flex-row gap-4">
+            <a href="#install"
+               class="inline-flex items-center justify-center gap-2 bg-accent hover:bg-accent-dark text-zinc-950 font-semibold px-8 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
+              <iconify-icon icon="solar:download-linear"></iconify-icon>
+              지금 설치하기
+            </a>
+            <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank"
+               class="inline-flex items-center justify-center gap-2 glass hover:bg-white/5 text-zinc-300 font-medium px-8 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
+              <iconify-icon icon="solar:star-linear"></iconify-icon>
+              GitHub에서 보기
+            </a>
+          </div>
+        </div>
+
+        <!-- Right: Terminal TUI mockup -->
+        <div class="animate-float">
+          <div class="terminal shadow-2xl shadow-black/60">
+            <div class="terminal-bar px-4 py-3 flex items-center gap-2">
+              <div class="w-3 h-3 rounded-full bg-red-500/70"></div>
+              <div class="w-3 h-3 rounded-full bg-yellow-500/70"></div>
+              <div class="w-3 h-3 rounded-full bg-green-500/70"></div>
+              <span class="ml-3 text-xs text-zinc-500">bm</span>
+            </div>
+            <div class="p-5 text-sm font-mono leading-relaxed">
+              <div class="text-zinc-300 font-bold mb-3">Brain Muscle</div>
+              <div class="text-zinc-600 mb-4">────────────────────────────────────────────</div>
+              <div class="mb-1"><span class="text-zinc-500">  mode    :</span> <span class="text-accent font-semibold">[3]</span> <span class="text-zinc-300">balanced — haiku, sonnet, opus</span></div>
+              <div class="mb-1"><span class="text-zinc-500">  resume  :</span> <span class="text-zinc-400">[OFF]</span></div>
+              <div class="mb-1"><span class="text-zinc-500">  status  :</span> <span class="text-green-400">idle</span></div>
+              <div class="mb-4"><span class="text-zinc-500">  context :</span> <span class="text-yellow-400">63%</span> <span class="text-zinc-600">(126000/200000)</span></div>
+              <div class="text-zinc-600 mb-4">────────────────────────────────────────────</div>
+              <div class="text-zinc-500">  <span class="text-zinc-300">[1-5]</span> set mode  <span class="text-zinc-300">[r]</span> toggle resume  <span class="text-zinc-300">[q]</span> quit</div>
+              <div class="mt-4 flex">
+                <span class="text-accent">▍</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Metrics strip -->
+  <section class="border-y border-zinc-800/60 py-10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
+        <div class="reveal">
+          <div class="text-3xl font-bold text-zinc-50 mb-1">4개</div>
+          <div class="text-sm text-zinc-500">검증된 hook 이벤트</div>
+        </div>
+        <div class="reveal" style="transition-delay:0.1s">
+          <div class="text-3xl font-bold text-zinc-50 mb-1">1-5</div>
+          <div class="text-sm text-zinc-500">모델 라우팅 모드</div>
+        </div>
+        <div class="reveal" style="transition-delay:0.2s">
+          <div class="text-3xl font-bold text-zinc-50 mb-1">0개</div>
+          <div class="text-sm text-zinc-500">외부 의존성</div>
+        </div>
+        <div class="reveal" style="transition-delay:0.3s">
+          <div class="text-3xl font-bold text-zinc-50 mb-1">MIT</div>
+          <div class="text-sm text-zinc-500">오픈소스 라이선스</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features Bento Grid -->
+  <section id="features" class="py-24">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="mb-14 reveal">
+        <div class="text-sm text-accent font-medium mb-3">기능</div>
+        <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50">
+          에이전트 세션 제어에<br>필요한 것만
+        </h2>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <!-- Large card: TUI -->
+        <div class="md:col-span-2 glass rounded-2xl p-7 reveal">
+          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
+            <iconify-icon icon="solar:monitor-smartphone-linear" class="text-accent text-xl"></iconify-icon>
+          </div>
+          <h3 class="text-xl font-bold text-zinc-100 mb-2">인터랙티브 TUI</h3>
+          <p class="text-zinc-400 leading-relaxed mb-5">
+            <code class="text-accent text-sm">bm</code>만 입력하면 모드 변경, resume 토글을 키 하나로 처리합니다.
+            서브커맨드를 외울 필요가 없습니다.
+          </p>
+          <div class="terminal text-xs font-mono p-4 leading-relaxed">
+            <span class="text-zinc-500">$</span> <span class="text-zinc-300">bm</span><br>
+            <span class="text-zinc-500">  [1-5] set mode  [r] toggle resume  [q] quit</span>
+          </div>
+        </div>
+
+        <!-- Mode routing -->
+        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.1s">
+          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
+            <iconify-icon icon="solar:routing-2-linear" class="text-accent text-xl"></iconify-icon>
+          </div>
+          <h3 class="text-xl font-bold text-zinc-100 mb-2">모델 라우팅</h3>
+          <p class="text-zinc-400 leading-relaxed">
+            1~5단계 정책으로 haiku, sonnet, opus 사용 범위를 설정합니다.
+          </p>
+          <div class="mt-4 space-y-1 text-xs font-mono">
+            <div class="flex justify-between"><span class="text-zinc-500">1</span><span class="text-zinc-400">local / haiku</span></div>
+            <div class="flex justify-between"><span class="text-zinc-500">3</span><span class="text-accent">haiku, sonnet, opus</span></div>
+            <div class="flex justify-between"><span class="text-zinc-500">5</span><span class="text-zinc-400">sonnet, opus max</span></div>
+          </div>
+        </div>
+
+        <!-- Context tracking -->
+        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.15s">
+          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
+            <iconify-icon icon="solar:chart-linear" class="text-accent text-xl"></iconify-icon>
+          </div>
+          <h3 class="text-xl font-bold text-zinc-100 mb-2">컨텍스트 추적</h3>
+          <p class="text-zinc-400 leading-relaxed">
+            세션 기록에서 토큰 사용량을 읽어 임계치 도달 시 handoff 초안을 자동 생성합니다.
+          </p>
+        </div>
+
+        <!-- Handoff -->
+        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.2s">
+          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
+            <iconify-icon icon="solar:transfer-horizontal-linear" class="text-accent text-xl"></iconify-icon>
+          </div>
+          <h3 class="text-xl font-bold text-zinc-100 mb-2">세션 Handoff</h3>
+          <p class="text-zinc-400 leading-relaxed">
+            목표·완료·다음 작업을 Markdown으로 저장하고 새 세션에 그대로 전달합니다.
+          </p>
+        </div>
+
+        <!-- Two CLIs card -->
+        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.25s">
+          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
+            <iconify-icon icon="solar:terminal-linear" class="text-accent text-xl"></iconify-icon>
+          </div>
+          <h3 class="text-xl font-bold text-zinc-100 mb-2">Claude & Codex</h3>
+          <p class="text-zinc-400 leading-relaxed">
+            두 에이전트에서 동일한 <code class="text-accent text-xs">bm</code> CLI와 hook 경로로 작동합니다.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Install -->
+  <section id="install" class="py-24 border-t border-zinc-800/60">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-16 items-start">
+        <div class="reveal">
+          <div class="text-sm text-accent font-medium mb-3">설치</div>
+          <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50 mb-6">
+            한 줄로 끝납니다
+          </h2>
+          <p class="text-zinc-400 leading-relaxed max-w-[48ch]">
+            소스를 받을 필요가 없습니다. npm 전역 설치가 빌드와 hook 등록까지 한 번에 처리합니다.
+          </p>
+        </div>
+
+        <div class="space-y-5 reveal" style="transition-delay:0.1s">
+          <!-- Claude Code -->
+          <div>
+            <div class="text-xs text-zinc-500 font-medium mb-2 uppercase tracking-widest">Claude Code</div>
+            <div class="terminal">
+              <div class="terminal-bar px-4 py-2.5 flex items-center gap-2">
+                <div class="w-2.5 h-2.5 rounded-full bg-red-500/60"></div>
+                <div class="w-2.5 h-2.5 rounded-full bg-yellow-500/60"></div>
+                <div class="w-2.5 h-2.5 rounded-full bg-green-500/60"></div>
+              </div>
+              <div class="p-4 text-sm font-mono">
+                <span class="text-zinc-500">$</span> <span class="text-accent">npm install -g github:Dont-Do-it-Now/Brain-Muscle</span> <span class="text-zinc-300">&amp;&amp; brain-muscle</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Codex -->
+          <div>
+            <div class="text-xs text-zinc-500 font-medium mb-2 uppercase tracking-widest">Codex</div>
+            <div class="terminal">
+              <div class="terminal-bar px-4 py-2.5 flex items-center gap-2">
+                <div class="w-2.5 h-2.5 rounded-full bg-red-500/60"></div>
+                <div class="w-2.5 h-2.5 rounded-full bg-yellow-500/60"></div>
+                <div class="w-2.5 h-2.5 rounded-full bg-green-500/60"></div>
+              </div>
+              <div class="p-4 text-sm font-mono leading-relaxed">
+                <div><span class="text-zinc-500">$</span> <span class="text-accent">npm install -g github:Dont-Do-it-Now/Brain-Muscle</span></div>
+                <div><span class="text-zinc-500">$</span> <span class="text-zinc-300">codex plugin marketplace add "$(npm root -g)/brain-muscle"</span></div>
+                <div><span class="text-zinc-500">$</span> <span class="text-zinc-300">codex plugin add brain-muscle@brain-muscle-local</span></div>
+              </div>
+            </div>
+          </div>
+
+          <p class="text-xs text-zinc-600">
+            이동하면 hook 경로가 깨집니다. <code class="text-zinc-500">brain-muscle</code>을 다시 실행해 갱신하세요.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Usage CLI -->
+  <section id="usage" class="py-24 border-t border-zinc-800/60">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="reveal mb-14">
+        <div class="text-sm text-accent font-medium mb-3">사용법</div>
+        <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50">
+          필요한 명령만 담았습니다
+        </h2>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="glass rounded-2xl p-6 reveal">
+          <h3 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest mb-4">기본 명령</h3>
+          <div class="font-mono text-sm space-y-2">
+            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm</code><span class="text-zinc-500">인터랙티브 TUI 실행</span></div>
+            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm status</code><span class="text-zinc-500">현재 상태 출력</span></div>
+            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm mode 3</code><span class="text-zinc-500">모드 설정 (1–5)</span></div>
+            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm resume on</code><span class="text-zinc-500">resume 플래그 활성화</span></div>
+            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm usage</code><span class="text-zinc-500">컨텍스트 토큰 사용량</span></div>
+            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm guard</code><span class="text-zinc-500">임계치 확인 + handoff 초안</span></div>
+            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm models</code><span class="text-zinc-500">사용 가능 모델 목록</span></div>
+          </div>
+        </div>
+
+        <div class="glass rounded-2xl p-6 reveal" style="transition-delay:0.1s">
+          <h3 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest mb-4">모드 정책</h3>
+          <div class="font-mono text-sm space-y-2.5">
+            <div class="flex items-center gap-3">
+              <span class="w-5 text-zinc-500">1</span>
+              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:20%"></div></div>
+              <span class="text-zinc-500 text-xs w-24">local / haiku</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="w-5 text-zinc-500">2</span>
+              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:40%"></div></div>
+              <span class="text-zinc-500 text-xs w-24">haiku, sonnet</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="w-5 text-accent font-bold">3</span>
+              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:60%"></div></div>
+              <span class="text-accent text-xs w-24">기본값 (all)</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="w-5 text-zinc-500">4</span>
+              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:80%"></div></div>
+              <span class="text-zinc-500 text-xs w-24">sonnet, opus</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="w-5 text-zinc-500">5</span>
+              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:100%"></div></div>
+              <span class="text-zinc-500 text-xs w-24">opus max</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="py-24 border-t border-zinc-800/60">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center reveal">
+      <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50 mb-6">
+        지금 바로 시작하세요
+      </h2>
+      <p class="text-zinc-400 text-lg mb-10 max-w-[44ch] mx-auto leading-relaxed">
+        소스 없이 npm 한 줄로 설치합니다.
+      </p>
+      <div class="flex flex-col sm:flex-row gap-4 justify-center">
+        <a href="#install"
+           class="inline-flex items-center justify-center gap-2 bg-accent hover:bg-accent-dark text-zinc-950 font-semibold px-10 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
+          <iconify-icon icon="solar:download-linear"></iconify-icon>
+          설치 가이드 보기
+        </a>
+        <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank"
+           class="inline-flex items-center justify-center gap-2 glass hover:bg-white/5 text-zinc-300 font-medium px-10 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
+          <iconify-icon icon="solar:github-linear"></iconify-icon>
+          소스 보기
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="border-t border-zinc-800/60 py-10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-4">
+      <div class="flex items-center gap-2">
+        <div class="w-6 h-6 rounded-lg bg-accent flex items-center justify-center">
+          <iconify-icon icon="solar:brain-linear" class="text-zinc-950 text-xs"></iconify-icon>
+        </div>
+        <span class="font-bold text-sm">Brain Muscle</span>
+        <span class="text-zinc-600 text-sm ml-2">MIT License</span>
+      </div>
+      <div class="flex items-center gap-6 text-sm text-zinc-500">
+        <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank" class="hover:text-zinc-300 transition-colors flex items-center gap-1.5">
+          <iconify-icon icon="solar:github-linear"></iconify-icon>
+          GitHub
+        </a>
+        <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle/blob/master/README.md" target="_blank" class="hover:text-zinc-300 transition-colors">
+          README
+        </a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Scroll reveal
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(e => {
+        if (e.isIntersecting) { e.target.classList.add('visible'); observer.unobserve(e.target); }
+      });
+    }, { threshold: 0.1 });
+    document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+  </script>
+</body>
+</html>

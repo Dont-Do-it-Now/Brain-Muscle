@@ -8,7 +8,8 @@ native/.windows-transcript-reader-*/
 package-lock.json
 .claude/
 .omc/
-docs/
+docs/*.md
+docs/*.json
 AGENTS.md
 PROGRESS.md
 capability-matrix.md
