@@ -29,7 +29,21 @@ function saveSettings(p, data) {
     fs.mkdirSync(path.dirname(p), { recursive: true });
     const tmp = p + ".tmp." + Math.random().toString(36).slice(2);
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
-    fs.renameSync(tmp, p);
+    try {
+        fs.renameSync(tmp, p);
+    }
+    catch (e) {
+        if (e.code === "EPERM") {
+            fs.writeFileSync(p, fs.readFileSync(tmp, "utf8"), "utf8");
+            try {
+                fs.unlinkSync(tmp);
+            }
+            catch { /* ignore */ }
+        }
+        else {
+            throw e;
+        }
+    }
 }
 function validateHookArrays(settings) {
     if (!settings || typeof settings !== "object" || Array.isArray(settings))

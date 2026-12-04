@@ -34,7 +34,14 @@ function saveSettings(p: string, data: unknown) {
   fs.mkdirSync(path.dirname(p), { recursive: true });
   const tmp = p + ".tmp." + Math.random().toString(36).slice(2);
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, p);
+  try {
+    fs.renameSync(tmp, p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EPERM") {
+      fs.writeFileSync(p, fs.readFileSync(tmp, "utf8"), "utf8");
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    } else { throw e; }
+  }
 }
 
 type HookEntry = { hooks?: Array<{ command?: string; type?: string; timeout?: number }>; matcher?: string };
