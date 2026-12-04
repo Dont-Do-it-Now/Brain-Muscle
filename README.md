@@ -4,7 +4,7 @@ Plugin for Claude Code and Codex — model routing policy, context tracking, and
 
 ## Install
 
-`npx`가 없으면 [Node.js LTS](https://nodejs.org/)를 설치한 뒤 새 터미널을 열고 다시 실행하세요. 설치 확인은 `npx --version`입니다.
+If `npx` is not available, install [Node.js LTS](https://nodejs.org/), open a new terminal, and try again. Verify it with `npx --version`.
 
 **Claude Code (hook)**
 
