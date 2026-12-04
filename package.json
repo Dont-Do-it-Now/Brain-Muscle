@@ -1,6 +1,6 @@
 {
   "name": "brain-muscle",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Claude Code / Codex CLI 독립 플러그인 — 모델 라우팅, 컨텍스트 최적화, quota resume",
   "type": "module",
   "files": [

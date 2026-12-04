@@ -525,20 +525,42 @@ function runTui(state: BmState): void {
   if (!stdin.isTTY) { cmdStatus(state); return; }
 
   let current = state;
+  let tab: "mode" | "resume" | "review" = "mode";
 
   const render = (s: BmState) => {
-    const p = getPolicy(s.mode);
     const ctx = s.context.used_percentage != null
       ? `${s.context.used_percentage}% (${s.context.used_tokens ?? "?"}/${s.context.window_tokens ?? "?"})`
       : "unknown";
     stdout.write("\x1Bc");
-    stdout.write(`Brain Muscle\n${"─".repeat(44)}\n`);
-    stdout.write(`  mode    : [${s.mode}] ${p.label} — ${p.description}\n`);
-    stdout.write(`  resume  : [${s.resume.enabled ? "ON " : "OFF"}]\n`);
-    stdout.write(`  status  : ${s.status}\n`);
-    stdout.write(`  context : ${ctx}\n`);
-    stdout.write(`${"─".repeat(44)}\n`);
-    stdout.write(`  [1-5] set mode  [r] toggle resume  [q] quit\n`);
+    stdout.write(`Brain Muscle\n${"─".repeat(60)}\n`);
+    stdout.write(`  ${tab === "mode" ? "[Mode]" : " Mode "}    ${tab === "resume" ? "[Resume]" : " Resume "}    ${tab === "review" ? "[Review]" : " Review "}\n`);
+    stdout.write(`${"─".repeat(60)}\n`);
+
+    if (tab === "mode") {
+      stdout.write("  모델 라우팅 모드를 선택하세요. 선택 즉시 저장됩니다.\n\n");
+      for (const policy of Object.values(POLICIES)) {
+        const checked = s.mode === policy.mode ? "x" : " ";
+        stdout.write(`  [${checked}] ${policy.mode} - ${policy.label.padEnd(11)} ${policy.allowedTiers.join("/")} · effort ${policy.claudeEffort}\n`);
+        stdout.write(`      ${policy.description}\n`);
+      }
+    } else if (tab === "resume") {
+      stdout.write("  세션 자동 재개를 선택하세요.\n\n");
+      stdout.write(`  [${s.resume.enabled ? "x" : " "}] Resume 켜기\n`);
+      stdout.write(`  [${s.resume.enabled ? " " : "x"}] Resume 끄기\n`);
+      stdout.write("\n  quota 발생 시 모델을 자동으로 바꾸지는 않습니다.\n");
+    } else {
+      const policy = getPolicy(s.mode);
+      stdout.write("  현재 실행 정책을 확인하세요.\n\n");
+      stdout.write(`  mode       : ${policy.mode} - ${policy.label}\n`);
+      stdout.write(`  허용 모델  : ${policy.allowedTiers.join(" / ")}\n`);
+      stdout.write(`  기본 effort: ${policy.claudeEffort}\n`);
+      stdout.write("  fast       : 미지원 (자동 모델 전환 없음)\n");
+      stdout.write(`  resume     : ${s.resume.enabled ? "켜짐" : "꺼짐"}\n`);
+    }
+
+    stdout.write(`\n${"─".repeat(60)}\n`);
+    stdout.write(`  status: ${s.status}    context: ${ctx}\n`);
+    stdout.write(`  [←/→/Tab] 탭 이동  [1-5] 모드 선택  [Space/r] Resume 전환  [q] 종료\n`);
   };
 
   stdin.setRawMode(true);
@@ -552,13 +574,19 @@ function runTui(state: BmState): void {
       stdout.write("\n");
       process.exit(0);
     }
+    if (key === "\x1b[D" || key === "\x1b[C" || key === "\t") {
+      tab = tab === "mode" ? "resume" : tab === "resume" ? "review" : "mode";
+      render(current);
+      return;
+    }
     if (key >= "1" && key <= "5") {
       const mode = parseMode(key);
       if (mode === null) return;
       current = save({ ...current, mode, mode_explicit: true });
       render(current);
+      return;
     }
-    if (key === "r") {
+    if (key === "r" || key === " ") {
       const next = !current.resume.enabled;
       current = save({ ...current, resume: { ...current.resume, enabled: next } });
       render(current);

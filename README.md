@@ -41,7 +41,7 @@ node scripts/install.js          # Claude Code hook
 ## Usage
 
 ```bash
-bm              # interactive TUI — change mode, toggle resume
+npx --yes --package "github:Dont-Do-it-Now/Brain-Muscle" bm  # interactive TUI
 bm status       # print current state
 bm mode 3       # set mode (1–5)
 bm resume on    # enable resume flag
