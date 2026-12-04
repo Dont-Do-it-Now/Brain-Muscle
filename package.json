@@ -4,9 +4,11 @@
   "description": "Claude Code / Codex CLI 독립 플러그인 — 모델 라우팅, 컨텍스트 최적화, quota resume",
   "type": "module",
   "bin": {
-    "bm": "./dist/cli.js"
+    "bm": "./dist/cli.js",
+    "brain-muscle": "./scripts/install.js"
   },
   "scripts": {
+    "prepare": "npm run build",
     "build": "tsc && node scripts/package-plugin.mjs",
     "build:native": "node scripts/build-native.mjs",
     "build:windows": "npm run build:native && npm run build",

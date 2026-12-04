@@ -27,36 +27,46 @@ Claude Code와 Codex에서 공통 상태 관리와 모델 정책 조회를 제�
 
 Node.js와 npm이 필요합니다. Claude 훅은 `node` 명령과 저장소의 절대 `dist/hook.js` 경로를 settings에 기록하므로, Claude Code가 실행되는 환경의 Node.js가 PATH에 있어야 하며 저장소 위치도 유지해야 합니다.
 
-### 빠른 설치 (GitHub에서 한 번에)
+### 빠른 설치 (소스 클론 없이)
 
-**Claude Code (PowerShell)**
+Node.js만 있으면 됩니다. 소스를 받지 않고 한 줄로 설치합니다.
 
-```powershell
-git clone https://github.com/Dont-Do-it-Now/Brain-Muscle brain-muscle; cd brain-muscle; npm install; npm run build; node scripts/install.js
-```
-
-**Claude Code (bash/macOS/Linux)**
+**Claude Code hook 등록**
 
 ```bash
-git clone https://github.com/Dont-Do-it-Now/Brain-Muscle brain-muscle && cd brain-muscle && npm install && npm run build && node scripts/install.js
+npm install -g github:Dont-Do-it-Now/Brain-Muscle && brain-muscle
 ```
 
-**Codex (bash/macOS/Linux)**
+빌드 → 전역 설치 → `~/.claude/settings.json`에 hook 자동 등록이 순서대로 실행됩니다.
+
+**제거**
 
 ```bash
-git clone https://github.com/Dont-Do-it-Now/Brain-Muscle brain-muscle && cd brain-muscle && npm install && npm run build && codex plugin marketplace add . && codex plugin add brain-muscle@brain-muscle-local
+brain-muscle --uninstall && npm uninstall -g brain-muscle
 ```
 
-> 클론 위치가 바뀌면 hook 경로가 깨집니다. `node scripts/install.js`를 다시 실행하세요.
+**Codex plugin**
 
-### 수동 설치
+Codex는 로컬 경로가 필요합니다. 전역 설치 후 경로를 등록합니다.
 
-```powershell
+```bash
+npm install -g github:Dont-Do-it-Now/Brain-Muscle
+codex plugin marketplace add "$(npm root -g)/brain-muscle"
+codex plugin add brain-muscle@brain-muscle-local
+```
+
+> 전역 설치 위치가 바뀌거나 npm을 재설치하면 `brain-muscle`을 다시 실행해 hook 경로를 갱신하세요.
+
+### 수동 설치 (소스에서)
+
+```bash
+git clone https://github.com/Dont-Do-it-Now/Brain-Muscle brain-muscle
+cd brain-muscle
 npm install
-npm run build
+node scripts/install.js        # Claude Code hook 등록
 ```
 
-`npm run build`는 루트 `dist`를 만들고 플러그인 산출물을 패키징합니다. Claude plugin과 Codex marketplace 모두 빌드 후 새 산출물을 각 호스트에 반영해야 하며, marketplace 등록만으로 설치·활성화·hook 신뢰가 완료되지는 않습니다. 실제 호스트 반영은 아래 에이전트별 절차와 capability-matrix의 미검증 범위를 확인하세요.
+`npm install`이 `prepare` 스크립트로 빌드까지 자동 실행합니다. Claude plugin과 Codex marketplace 모두 빌드 후 새 산출물을 각 호스트에 반영해야 하며, marketplace 등록만으로 설치·활성화·hook 신뢰가 완료되지는 않습니다. 실제 호스트 반영은 아래 에이전트별 절차와 capability-matrix의 미검증 범위를 확인하세요.
 
 ### Claude Code
 
