@@ -520,6 +520,51 @@ async function cmdModels(): Promise<void> {
   printModelSection("Antigravity (Gemini)", antigravity, "fetch 실패");
 }
 
+function runTui(state: BmState): void {
+  const { stdin, stdout } = process;
+  if (!stdin.isTTY) { cmdStatus(state); return; }
+
+  let current = state;
+
+  const render = (s: BmState) => {
+    const p = getPolicy(s.mode);
+    const ctx = s.context.used_percentage != null
+      ? `${s.context.used_percentage}% (${s.context.used_tokens ?? "?"}/${s.context.window_tokens ?? "?"})`
+      : "unknown";
+    stdout.write("\x1Bc");
+    stdout.write(`Brain Muscle\n${"─".repeat(44)}\n`);
+    stdout.write(`  mode    : [${s.mode}] ${p.label} — ${p.description}\n`);
+    stdout.write(`  resume  : [${s.resume.enabled ? "ON " : "OFF"}]\n`);
+    stdout.write(`  status  : ${s.status}\n`);
+    stdout.write(`  context : ${ctx}\n`);
+    stdout.write(`${"─".repeat(44)}\n`);
+    stdout.write(`  [1-5] set mode  [r] toggle resume  [q] quit\n`);
+  };
+
+  stdin.setRawMode(true);
+  stdin.resume();
+  stdin.setEncoding("utf8");
+  render(current);
+
+  stdin.on("data", (key: string) => {
+    if (key === "q" || key === "\x03") {
+      stdin.setRawMode(false);
+      stdout.write("\n");
+      process.exit(0);
+    }
+    if (key >= "1" && key <= "5") {
+      const mode = parseInt(key, 10);
+      current = save({ ...current, mode, mode_explicit: true });
+      render(current);
+    }
+    if (key === "r") {
+      const next = !current.resume.enabled;
+      current = save({ ...current, resume: { ...current.resume, enabled: next } });
+      render(current);
+    }
+  });
+}
+
 function printHelp(): void {
   console.log(`bm — brain-muscle 로컬 제어 CLI
 
@@ -547,11 +592,6 @@ Claude transcript usage는 BM_CLAUDE_TRANSCRIPT와 정확한 BM_CLAUDE_SESSION_I
 function main(): void {
   const [cmd, ...args] = process.argv.slice(2);
 
-  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") {
-    printHelp();
-    return;
-  }
-
   if (cmd === "models") {
     cmdModels().catch((e) => { console.error(e); process.exitCode = 1; });
     return;
@@ -567,12 +607,18 @@ function main(): void {
   }
 
   switch (cmd) {
+    case undefined:
+      runTui(state);
+      break;
+    case "help": case "--help": case "-h":
+      printHelp();
+      break;
     case "resume":
-      if (!args[0]) { console.error("resume 하위 명령 필요"); printHelp(); process.exitCode = 1; return; }
+      if (!args[0]) { console.error("resume subcommand required"); printHelp(); process.exitCode = 1; return; }
       cmdResume(state, args[0]);
       break;
     case "mode":
-      if (!args[0]) { console.error("모드 번호 필요"); printHelp(); process.exitCode = 1; return; }
+      if (!args[0]) { console.error("mode number required"); printHelp(); process.exitCode = 1; return; }
       cmdMode(state, args[0]);
       break;
     case "status":
@@ -591,7 +637,7 @@ function main(): void {
       cmdHandoff(state, args);
       break;
     default:
-      console.error(`알 수 없는 명령: ${cmd}`);
+      console.error(`unknown command: ${cmd}`);
       printHelp();
       process.exitCode = 1;
   }
