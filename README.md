@@ -22,12 +22,12 @@ npm uninstall -g brain-muscle
 **Codex plugin**
 
 ```bash
-npm install -g "https://github.com/Dont-Do-it-Now/Brain-Muscle/archive/refs/heads/master.tar.gz"
-codex plugin marketplace add "$(npm root -g)/brain-muscle/plugins"
-codex plugin add brain-muscle@brain-muscle-local
+codex plugin marketplace add "Dont-Do-it-Now/Brain-Muscle" --ref master --sparse plugins/brain-muscle
+codex plugin list   # check the marketplace name
+codex plugin add brain-muscle@<marketplace-name>
 ```
 
-Then activate in the Codex Plugins Directory and approve the hooks in `/hooks`.
+Then activate the plugin in Codex and approve the hooks in `/hooks`.
 
 **From source**
 
