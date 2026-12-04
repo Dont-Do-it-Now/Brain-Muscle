@@ -7,13 +7,13 @@ Plugin for Claude Code and Codex — model routing policy, context tracking, and
 **Claude Code (hook)**
 
 ```bash
-npx --yes "https://github.com/Dont-Do-it-Now/Brain-Muscle/archive/refs/heads/master.tar.gz"
+npx --yes "github:Dont-Do-it-Now/Brain-Muscle"
 ```
 
 **Uninstall**
 
 ```bash
-npx --yes "https://github.com/Dont-Do-it-Now/Brain-Muscle/archive/refs/heads/master.tar.gz" --uninstall
+npx --yes "github:Dont-Do-it-Now/Brain-Muscle" --uninstall
 npm uninstall -g brain-muscle
 ```
 
