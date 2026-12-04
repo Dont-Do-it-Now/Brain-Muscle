@@ -553,7 +553,8 @@ function runTui(state: BmState): void {
       process.exit(0);
     }
     if (key >= "1" && key <= "5") {
-      const mode = parseInt(key, 10);
+      const mode = parseMode(key);
+      if (mode === null) return;
       current = save({ ...current, mode, mode_explicit: true });
       render(current);
     }

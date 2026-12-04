@@ -8,7 +8,6 @@
     "brain-muscle": "./scripts/install.js"
   },
   "scripts": {
-    "prepare": "npm run build",
     "build": "node ./node_modules/typescript/bin/tsc && node scripts/package-plugin.mjs",
     "build:native": "node scripts/build-native.mjs",
     "build:windows": "npm run build:native && npm run build",

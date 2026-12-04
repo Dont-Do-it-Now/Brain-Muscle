@@ -148,7 +148,8 @@ function writeAutoHandoff(usage: SessionUsage, cwd: string, submittedPrompt = ""
   const excerpt = submittedPrompt.length > 1000 ? [] : [...(usage.excerpt ?? [])];
   if (excerpt.length > 0) {
     const target = `user: ${submittedPrompt}`;
-    const index = excerpt.findLastIndex((line) => line === target);
+    let index = -1;
+    for (let i = excerpt.length - 1; i >= 0; i--) { if (excerpt[i] === target) { index = i; break; } }
     if (index >= 0) excerpt.splice(index, 1);
   }
   const safeGoal = excerpt.find((line) => line.startsWith("user: "))?.slice(6) ?? "자동 추출되지 않음";
