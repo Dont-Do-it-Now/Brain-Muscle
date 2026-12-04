@@ -7,7 +7,7 @@ Plugin for Claude Code and Codex — model routing policy, context tracking, and
 **Claude Code (hook)**
 
 ```bash
-npm install -g "https://github.com/Dont-Do-it-Now/Brain-Muscle" && brain-muscle
+npm install -g --install-links "https://github.com/Dont-Do-it-Now/Brain-Muscle" && brain-muscle
 ```
 
 **Uninstall**
@@ -20,7 +20,7 @@ npm uninstall -g brain-muscle
 **Codex plugin**
 
 ```bash
-npm install -g "https://github.com/Dont-Do-it-Now/Brain-Muscle"
+npm install -g --install-links "https://github.com/Dont-Do-it-Now/Brain-Muscle"
 codex plugin marketplace add "$(npm root -g)/brain-muscle"
 codex plugin add brain-muscle@brain-muscle-local
 ```
