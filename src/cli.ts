@@ -534,23 +534,30 @@ function runTui(state: BmState): void {
       ? `${s.context.used_percentage}% (${s.context.used_tokens ?? "?"}/${s.context.window_tokens ?? "?"})`
       : "unknown";
     stdout.write("\x1Bc");
-    stdout.write(`Brain Muscle\n${"─".repeat(60)}\n`);
-    stdout.write(`  ${tab === "mode" ? "[Mode]" : " Mode "}    ${tab === "resume" ? "[Resume]" : " Resume "}    ${tab === "review" ? "[Review]" : " Review "}\n`);
+    stdout.write(`Brain Muscle\n${"─".repeat(68)}\n`);
+    stdout.write(`  ←  ${tab === "mode" ? "[Mode]" : " Mode "}    ${tab === "resume" ? "[Resume]" : " Resume "}    ${tab === "review" ? "[Review]" : " Review "}  →\n`);
     stdout.write(`${"─".repeat(60)}\n`);
 
     if (tab === "mode") {
-      stdout.write("  모델 라우팅 모드를 선택하세요. Enter로 저장됩니다.\n\n");
+      const focusedPolicy = getPolicy((modeCursor + 1) as 1 | 2 | 3 | 4 | 5);
+      stdout.write("  어떤 모델을 사용할 수 있는지 선택합니다.\n");
+      stdout.write("  기본 추천은 3 - Balanced 입니다.\n\n");
       for (const [index, policy] of Object.values(POLICIES).entries()) {
         const checked = s.mode === policy.mode ? "x" : " ";
         const focused = modeCursor === index;
         const prefix = focused ? ">" : " ";
-        const line = `  ${prefix} [${checked}] ${policy.mode} - ${policy.label.padEnd(11)} ${policy.allowedTiers.join("/")} · effort ${policy.claudeEffort}`;
+        const recommendation = policy.mode === 3 ? "  추천" : "";
+        const line = `  ${prefix} [${checked}] ${policy.mode}. ${policy.label.padEnd(11)}${recommendation}`;
         stdout.write(`${focused ? "\x1b[7m" : ""}${line}${focused ? "\x1b[0m" : ""}\n`);
-        stdout.write(`      ${policy.description}\n`);
       }
+      stdout.write(`\n  ┌─ ${focusedPolicy.label} ─────────────────────────────┐\n`);
+      stdout.write(`  │ 허용 모델 : ${focusedPolicy.allowedTiers.join(" / ")}\n`);
+      stdout.write(`  │ 기본 effort: ${focusedPolicy.claudeEffort}\n`);
+      stdout.write(`  │ 설명      : ${focusedPolicy.description}\n`);
+      stdout.write("  └──────────────────────────────────────────────┘\n");
     } else if (tab === "resume") {
-      stdout.write("  세션 자동 재개를 선택하세요.\n\n");
-      const resumeOptions = ["Resume 켜기", "Resume 끄기"];
+      stdout.write("  quota로 중단된 작업을 나중에 다시 시도할지 선택합니다.\n\n");
+      const resumeOptions = ["Resume 켜기  - quota reset 후 재개", "Resume 끄기  - 자동 재개 안 함"];
       resumeOptions.forEach((label, index) => {
         const focused = resumeCursor === index;
         const checked = s.resume.enabled === (index === 0) ? "x" : " ";
@@ -558,10 +565,10 @@ function runTui(state: BmState): void {
         const line = `  ${prefix} [${checked}] ${label}`;
         stdout.write(`${focused ? "\x1b[7m" : ""}${line}${focused ? "\x1b[0m" : ""}\n`);
       });
-      stdout.write("\n  quota 발생 시 모델을 자동으로 바꾸지는 않습니다.\n");
+      stdout.write("\n  참고: Resume은 모델을 바꾸거나 메시지를 재작성하지 않습니다.\n");
     } else {
       const policy = getPolicy(s.mode);
-      stdout.write("  현재 실행 정책을 확인하세요.\n\n");
+      stdout.write("  저장된 설정이 실제로 어떤 의미인지 확인합니다.\n\n");
       stdout.write(`  mode       : ${policy.mode} - ${policy.label}\n`);
       stdout.write(`  허용 모델  : ${policy.allowedTiers.join(" / ")}\n`);
       stdout.write(`  기본 effort: ${policy.claudeEffort}\n`);
@@ -569,7 +576,7 @@ function runTui(state: BmState): void {
       stdout.write(`  resume     : ${s.resume.enabled ? "켜짐" : "꺼짐"}\n`);
     }
 
-    stdout.write(`\n${"─".repeat(60)}\n`);
+    stdout.write(`\n${"─".repeat(68)}\n`);
     stdout.write(`  status: ${s.status}    context: ${ctx}\n`);
     stdout.write(`  [↑/↓] 이동  [Enter/Space] 선택  [←/→/Tab] 탭  [q] 종료\n`);
   };
@@ -585,7 +592,12 @@ function runTui(state: BmState): void {
       stdout.write("\n");
       process.exit(0);
     }
-    if (key === "\x1b[D" || key === "\x1b[C" || key === "\t") {
+    if (key === "\x1b[D") {
+      tab = tab === "mode" ? "review" : tab === "resume" ? "mode" : "resume";
+      render(current);
+      return;
+    }
+    if (key === "\x1b[C" || key === "\t") {
       tab = tab === "mode" ? "resume" : tab === "resume" ? "review" : "mode";
       render(current);
       return;
