@@ -490,4 +490,7 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+void main().catch((error) => {
+  process.stderr.write(`[brain-muscle] hook 내부 오류: ${error instanceof Error ? error.message : String(error)}\n`);
+  // 훅은 보조 기능이므로 호스트 세션을 실패시키지 않는다.
+});

@@ -549,4 +549,10 @@ function main() {
   if (event === "user_prompt_submit") process.stderr.write(`[brain-muscle] ctx ${usage.percentage}% — handoff를 확인하세요: ${file}\n`);
 }
 
-main();
+try {
+  main();
+} catch (error) {
+  debugCode("hook_error");
+  process.stderr.write(`[brain-muscle] Codex hook 내부 오류: ${error instanceof Error ? error.message : String(error)}\n`);
+  // 훅은 보조 기능이므로 호스트 세션을 실패시키지 않는다.
+}
