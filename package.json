@@ -10,7 +10,7 @@
   ],
   "bin": {
     "bm": "./dist/cli.js",
-    "brain-muscle": "./scripts/install.js"
+    "brain-muscle": "./dist/setup.js"
   },
   "scripts": {
     "build": "node ./node_modules/typescript/bin/tsc && node scripts/package-plugin.mjs",
