@@ -13,7 +13,7 @@
     "brain-muscle": "./dist/setup.js"
   },
   "scripts": {
-    "prepare": "npm run build",
+    "prepare": "node -e \"const fs=require('fs'); if (!fs.existsSync('dist/setup.js') || !fs.existsSync('dist/hook.js')) process.exit(1)\"",
     "build": "node ./node_modules/typescript/bin/tsc && node scripts/package-plugin.mjs",
     "build:native": "node scripts/build-native.mjs",
     "build:windows": "npm run build:native && npm run build",
