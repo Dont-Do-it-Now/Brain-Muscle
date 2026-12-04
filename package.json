@@ -3,11 +3,6 @@
   "version": "0.1.0",
   "description": "Claude Code / Codex CLI 독립 플러그인 — 모델 라우팅, 컨텍스트 최적화, quota resume",
   "type": "module",
-  "files": [
-    "dist/",
-    "scripts/",
-    "plugins/"
-  ],
   "bin": {
     "bm": "./dist/cli.js",
     "brain-muscle": "./dist/setup.js"
