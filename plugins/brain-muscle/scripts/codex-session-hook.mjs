@@ -235,6 +235,28 @@ function debugCode(code) {
   if (process.env.BM_DEBUG === "1") process.stderr.write(`[brain-muscle:debug] ${code}\n`);
 }
 
+function setupNoticePath() {
+  const root = process.env.LOCALAPPDATA ?? os.homedir();
+  return path.join(root, "BrainMuscle", "codex-setup-notice.v1");
+}
+
+function writeSetupNotice(pluginRoot) {
+  const notice = setupNoticePath();
+  try {
+    if (fs.existsSync(notice)) return false;
+    fs.mkdirSync(path.dirname(notice), { recursive: true });
+    fs.writeFileSync(notice, `${new Date().toISOString()}\n`, { encoding: "utf8", flag: "wx" });
+    process.stdout.write(
+      `[Brain Muscle] Codex 플러그인이 활성화되었습니다. 승인 처리는 설치 단계에서 완료되었습니다.\n` +
+      `[Brain Muscle] 설정 TUI를 열려면 다음 명령을 실행하세요:\n` +
+      `node "${path.join(pluginRoot, "dist", "cli.js")}"\n`
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function handoffPath(cwd, sessionId) {
   const id = String(sessionId).replace(/[^a-zA-Z0-9._-]/g, "_");
   return path.join(cwd, ".brain-muscle", `handoff-${id}.md`);
@@ -506,6 +528,8 @@ function main() {
   }
   if (event === "session_start") {
     if (stateExportEnabled && sessionId) { try { observeCodexState(sessionId, cwd); } catch { /* fail-open */ } }
+    const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    writeSetupNotice(pluginRoot);
     const requested = typeof data.handoff_file === "string" ? data.handoff_file : process.env.BM_HANDOFF_FILE;
     const file = latestHandoff(cwd, requested, sessionId);
     if (file) process.stdout.write(`${handoffContext(file)}\n`);
