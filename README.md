@@ -1,83 +1,32 @@
-# Brain Muscle
+# Brain & Muscle
 
-Plugin for Claude Code and Codex — model routing policy, context tracking, and session handoff.
+Brain & Muscle은 로컬 CLI 경계와 복구 가능한 컨텍스트 축약 원칙을 기반으로 하는 독립 CLI입니다.
 
-## Install
-
-If `npx` is not available, install [Node.js LTS](https://nodejs.org/), open a new terminal, and try again. Verify it with `npx --version`.
-
-**Claude Code (hook)**
-
-```bash
-npx --yes "Dont-Do-it-Now/Brain-Muscle"
+```sh
+bm doctor
+bm setup
+bm setup --apply
+bm setup --remove
+bm status
+bm route
+bm config get
+bm config set mode 4
+bm config set --global mode 3
+bm config set --provider codex mode 2
+bm resume on
+bm resume status
+bm handoff check --to claude
+bm handoff create --to claude --goal "검토 작업" --file src/index.ts --acceptance "검토 결과 저장"
+bm run codex
 ```
 
-**Uninstall**
+프로젝트 데이터는 `.bm/`에 저장됩니다. 설정은 TUI와 에이전트 Skill 명령이 같은 JSON 스키마를 사용합니다. 사용자 원문은 기본적으로 재작성하지 않으며, 축약 시 SHA-256 복구 원문을 `.bm/recovery/`에 보존합니다.
 
-```bash
-npx --yes "Dont-Do-it-Now/Brain-Muscle" --uninstall
-npm uninstall -g brain-muscle
-```
+현재 구현은 Codex/Claude 설치 감지, 인증 흔적과 실행 가능 상태 구분, 로컬 설정·자동 재개 제어, stdin 축약/복구, Claude `PostToolUse` 출력 교체 응답 생성, 기본 실행 위임, 구조화된 handoff 계약 생성을 제공합니다. 실제 hook 설치·신뢰·host 수용, 양방향 handoff 실행, quota 이벤트 기반 자동 재개, TUI 한글 폭·리사이즈 전 범위는 아직 호스트별 검증 전이므로 지원 완료로 표시하지 않습니다.
 
-**Repair duplicate Claude hooks**
+Codex와 Claude hook은 세션 상태만 `.bm/state/`에 기록하며 사용자 prompt 원문을 저장하거나 입력을 교체하지 않습니다. hook 설치·신뢰·실제 host 실행은 각 CLI의 프로젝트 승인 정책에 따라 별도 확인이 필요합니다.
 
-```bash
-npx --yes "Dont-Do-it-Now/Brain-Muscle" --cleanup
-```
+설정 우선순위는 기본값 → 전역 → 프로젝트 → 공급자(`--provider`) → 세션(`--session`) → 작업(`--task`)입니다. 명령으로 지정한 범위와 hook/실행 환경의 `BM_PROVIDER`, `BM_SESSION_ID`, `BM_TASK_ID`가 같은 JSON 구조를 사용합니다.
 
-`--cleanup`은 중복·이전 경로의 Brain Muscle 훅 등록만 제거한 뒤 Brain Muscle 훅 하나를 다시 등록합니다. 다른 프로그램의 훅은 변경하지 않습니다.
-
-**Codex plugin**
-
-```bash
-codex plugin marketplace add "Dont-Do-it-Now/Brain-Muscle" --ref master
-codex plugin add brain-muscle@brain-muscle
-```
-
-Then activate the plugin in Codex and approve the hooks in `/hooks`.
-같은 플러그인의 로컬 마켓플레이스(`brain-muscle-local`)를 함께 등록하지 마세요. 원격 설치와 로컬 설치를 동시에 활성화하면 훅이 중복 실행됩니다.
-
-**From source**
-
-```bash
-git clone https://github.com/Dont-Do-it-Now/Brain-Muscle brain-muscle
-cd brain-muscle && npm install
-node scripts/install.js          # Claude Code hook
-```
-
-> If you move the directory, re-run `brain-muscle` or `node scripts/install.js` to update the hook path.
-
-## Usage
-
-```bash
-npx --yes --package "github:Dont-Do-it-Now/Brain-Muscle" bm  # interactive TUI
-bm status       # print current state
-bm mode 3       # set mode (1–5)
-bm resume on    # enable resume flag
-bm resume off
-bm usage        # context token usage from session log
-bm guard        # check context threshold, write handoff draft if reached
-bm models       # list available models
-bm help
-```
-
-**Modes**
-
-| Mode | Policy |
-|------|--------|
-| 1 | local / haiku only |
-| 2 | haiku, sonnet |
-| 3 | haiku, sonnet, opus (default) |
-| 4 | sonnet, opus |
-| 5 | sonnet, opus (max effort) |
-
-## Notes
-
-- Mode sets a routing preference, not a hard model override — the host applies it at its discretion.
-- `resume` stores a flag only; it does not restore a closed session automatically.
-- Auto handoff runner (`BM_AUTO_RUNNER=1`) is disabled by default.
-- Context usage is read from local session logs and is approximate.
-
-## License
-
-MIT
+`bm run`은 작업별 시도 횟수, 동시 작업 수, 최대 실행 시간을 `.bm/state/`에서 관리하며 한도를 넘으면 실행하지 않습니다.
+`bm run claude`는 사용자가 `--plugin-dir`를 지정하지 않은 경우 B&M plugin root를 명시적으로 연결합니다. Codex는 host의 project/plugin trust 정책을 따릅니다.
