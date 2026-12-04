@@ -4,6 +4,7 @@ import type { Adapter, AdapterCapabilities, TaskContract, TaskResult, ResolvedMo
 import type { Mode } from "./policy.js";
 import { isModelAllowed, getPolicy } from "./policy.js";
 import { detectModel, tierFromId, isKnown } from "./registry.js";
+import type { RegistryModelMetadata } from "./registry.js";
 
 function effortSupportedFromId(id: string): boolean {
   const m = id.match(/-(\d+)(?:[.-]|$)/);
@@ -11,10 +12,14 @@ function effortSupportedFromId(id: string): boolean {
 }
 
 export class ClaudeCodeAdapter implements Adapter {
+  constructor(private readonly metadata: readonly RegistryModelMetadata[] = []) {}
+
   capabilities(): AdapterCapabilities {
     return {
-      nativeModelSpec: true,
-      nativeEffortSpec: true,
+      // ClaudeCodeAdapter.execute()는 독립 CLI 실행을 지원하지 않으므로
+      // 호스트 Agent tool의 지원 여부를 이 어댑터 capability로 과장하지 않는다.
+      nativeModelSpec: false,
+      nativeEffortSpec: false,
       cancel: false,
       observe: false,
       resumeActive: false,
@@ -22,7 +27,7 @@ export class ClaudeCodeAdapter implements Adapter {
   }
 
   resolve(requested: string, mode: Mode): ResolvedModel | null {
-    if (!isKnown(requested)) return null;
+    if (!isKnown(requested, this.metadata, "anthropic")) return null;
     if (!isModelAllowed(mode, requested)) return null;
     return {
       id: requested,
@@ -52,9 +57,14 @@ export class ClaudeCodeAdapter implements Adapter {
 }
 
 // 현재 BM_MODEL의 tier가 preferTier와 일치하고 모드에서 허용되면 반환
-export function pickModel(mode: Mode, preferTier: string): string | null {
+export function pickModel(
+  mode: Mode,
+  preferTier: string,
+  metadata: readonly RegistryModelMetadata[] = [],
+): string | null {
   const id = detectModel();
   if (!id) return null;
+  if (!isKnown(id, metadata, "anthropic")) return null;
   if (tierFromId(id) !== preferTier) return null;
   if (!isModelAllowed(mode, id)) return null;
   return id;

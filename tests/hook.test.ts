@@ -4,6 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { newState, writeState } from "../src/state.js";
 import { listStates } from "../src/state.js";
+import { buildHookOutput } from "../src/hook.js";
 
 const tmpDir = path.join(os.tmpdir(), "bm-hook-test-" + process.pid);
 beforeEach(() => {
@@ -14,6 +15,24 @@ beforeEach(() => {
 });
 afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("buildHookOutput — 이벤트별 출력 형식", () => {
+  const ctx = "[brain-muscle] mode=3(balanced) status=idle";
+
+  it("PreToolUse는 JSON hookSpecificOutput.additionalContext 반환", () => {
+    const out = buildHookOutput("PreToolUse", ctx);
+    const parsed = JSON.parse(out.trim());
+    expect(parsed).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: ctx } });
+  });
+
+  it("UserPromptSubmit는 평문 반환", () => {
+    expect(buildHookOutput("UserPromptSubmit", ctx)).toBe(ctx + "\n");
+  });
+
+  it("SessionStart는 평문 반환", () => {
+    expect(buildHookOutput("SessionStart", ctx)).toBe(ctx + "\n");
+  });
 });
 
 describe("hook 상태 조회", () => {

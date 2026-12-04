@@ -1,5 +1,10 @@
 node_modules/
 dist/
+plugins/brain-muscle/dist/
+plugins/brain-muscle/.brain-muscle-package.json
+native/windows-transcript-reader.exe
+native/windows-transcript-reader.build.json
+native/.windows-transcript-reader-*/
 package-lock.json
 .claude/
 .omc/

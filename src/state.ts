@@ -18,12 +18,16 @@ export interface BmState {
   plugin: "brain-muscle";
   provider: string;
   session_id: string;
+  // 호스트 작업 디렉터리의 비가역 식별자(선택적, 기존 상태 호환)
+  cwd_hash?: string;
   instance_id: string;
   task_id: string | null;
   sequence: number;
   updated_at: string;
   expires_at: string;
   mode: 1 | 2 | 3 | 4 | 5;
+  // 과거 상태 및 새 세션 기본값은 false/undefined로 취급한다.
+  mode_explicit?: boolean;
   status: Status;
   model: {
     requested: string | null;
@@ -34,6 +38,11 @@ export interface BmState {
     original_tokens: number | null;
     submitted_tokens: number | null;
     measurement: "actual" | "estimated" | "unknown";
+    used_tokens?: number | null;
+    window_tokens?: number | null;
+    used_percentage?: number | null;
+    source_session_id?: string | null;
+    observed_at?: string | null;
   };
   resume: {
     enabled: boolean;
@@ -63,17 +72,32 @@ function ensureDir(dir: string): void {
 }
 
 function statePath(instanceId: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(instanceId)) {
+    throw new Error(`잘못된 instance_id 형식: ${instanceId}`);
+  }
   return path.join(interopDir(), `${instanceId}.json`);
 }
 
 function resolveSymlink(p: string): string {
-  // 경로 탈출 / symlink 방어
-  const real = path.resolve(p);
+  // 경로 탈출 / 상태 파일 자체의 symlink 우회 방어
+  const candidate = path.resolve(p);
   const dir = path.resolve(interopDir());
-  if (!real.startsWith(dir + path.sep) && real !== dir) {
+  if (!fs.existsSync(dir)) return candidate;
+  const realDir = fs.realpathSync.native(dir);
+  const realParent = fs.realpathSync.native(path.dirname(candidate));
+  const within = (value: string, root: string) =>
+    value === root || value.startsWith(root + path.sep);
+  if (!within(realParent, realDir)) {
     throw new Error(`경로 탈출 거부: ${p}`);
   }
-  return real;
+  if (fs.existsSync(candidate)) {
+    const real = fs.realpathSync.native(candidate);
+    const samePath = process.platform === "win32"
+      ? real.toLowerCase() === candidate.toLowerCase()
+      : real === candidate;
+    if (!samePath) throw new Error(`상태 파일 symlink 거부: ${p}`);
+  }
+  return candidate;
 }
 
 export function writeState(state: BmState): void {
@@ -136,6 +160,7 @@ export function newState(overrides: Partial<BmState> = {}): BmState {
     updated_at: now.toISOString(),
     expires_at: expires.toISOString(),
     mode: 3,
+    mode_explicit: false,
     status: "idle",
     model: { requested: null, actual: null, effort: null },
     context: { original_tokens: null, submitted_tokens: null, measurement: "unknown" },

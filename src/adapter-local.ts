@@ -89,13 +89,57 @@ export class LocalAdapter implements Adapter {
         failures: [`HTTP ${response.status}`],
         rationale: "로컬 LLM 오류 응답",
         incomplete: [task.goal],
-        actualModel: model.id,
+        actualModel: null,
         actualEffort: null,
       };
     }
 
-    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const content = data.choices?.[0]?.message?.content ?? "";
+    let data: unknown;
+    try {
+      data = await response.json() as unknown;
+    } catch (e) {
+      return {
+        taskId: task.id,
+        status: "failed",
+        changedFiles: [],
+        testsPassed: null,
+        failures: [`로컬 LLM 응답 JSON 파싱 실패: ${(e as Error).message}`],
+        rationale: "로컬 LLM 응답 metadata 확인 불가",
+        incomplete: [task.goal],
+        actualModel: null,
+        actualEffort: null,
+      };
+    }
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+      typeof value === "object" && value !== null && !Array.isArray(value);
+    const responseFailure = (reason: string): TaskResult => ({
+      taskId: task.id,
+      status: "failed",
+      changedFiles: [],
+      testsPassed: null,
+      failures: [reason],
+      rationale: "로컬 LLM 작업 결과를 사용할 수 없음",
+      incomplete: [task.goal],
+      actualModel: null,
+      actualEffort: null,
+    });
+    const choices = isRecord(data) ? data.choices : null;
+    const first = Array.isArray(choices) ? choices[0] : null;
+    const message = isRecord(first) ? first.message : null;
+    if (!isRecord(message)) return responseFailure("로컬 LLM 응답의 choices[0].message가 없습니다");
+    if (Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
+      return responseFailure("로컬 LLM tool call 응답은 현재 adapter에서 지원하지 않습니다");
+    }
+    if (typeof message.content !== "string") {
+      return responseFailure("로컬 LLM 응답의 message.content 형식이 올바르지 않습니다");
+    }
+    if (!message.content.trim()) {
+      return responseFailure("로컬 LLM 응답은 유효하지만 작업 결과 텍스트가 비어 있습니다");
+    }
+    const content = message.content;
+    const actualModel = isRecord(data) && typeof data.model === "string" && data.model.trim()
+      ? data.model.trim()
+      : null;
 
     return {
       taskId: task.id,
@@ -105,7 +149,7 @@ export class LocalAdapter implements Adapter {
       failures: [],
       rationale: content,
       incomplete: [],
-      actualModel: model.id,
+      actualModel,
       actualEffort: null,
     };
   }
