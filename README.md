@@ -35,6 +35,7 @@ codex plugin add brain-muscle@brain-muscle
 ```
 
 Then activate the plugin in Codex and approve the hooks in `/hooks`.
+같은 플러그인의 로컬 마켓플레이스(`brain-muscle-local`)를 함께 등록하지 마세요. 원격 설치와 로컬 설치를 동시에 활성화하면 훅이 중복 실행됩니다.
 
 **From source**
 

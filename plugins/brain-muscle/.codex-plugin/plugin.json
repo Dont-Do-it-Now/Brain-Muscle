@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/openai/codex/main/.codex-plugin/plugin.schema.json",
   "name": "brain-muscle",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Brain Muscle 상태 조회와 모델 정책 명령을 Codex에서 제공합니다.",
   "skills": "./skills/",
   "hooks": "./hooks/codex-hooks.json"

@@ -259,20 +259,20 @@ function writeSetupNotice(pluginRoot) {
 
 function handoffPath(cwd, sessionId) {
   const id = String(sessionId).replace(/[^a-zA-Z0-9._-]/g, "_");
-  return path.join(cwd, ".bm", `handoff-${id}.md`);
+  const dir = localBrainDir(cwd);
+  return dir ? path.join(dir, `handoff-${id}.md`) : null;
 }
 
 function localBrainDir(cwd) {
   try {
     const root = fs.realpathSync(cwd);
-  const dir = path.join(cwd, ".bm");
+    const storageRoot = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+    const projectKey = crypto.createHash("sha256").update(comparablePath(root)).digest("hex").slice(0, 32);
+    const dir = path.join(storageRoot, "BrainMuscle", "projects", projectKey);
     if (fs.existsSync(dir)) {
       if (!fs.statSync(dir).isDirectory()) return null;
     } else fs.mkdirSync(dir, { recursive: true });
-    const realDir = fs.realpathSync(dir);
-    const comparableRoot = comparablePath(root);
-    const comparableDir = comparablePath(realDir);
-    return comparableDir === comparableRoot || comparableDir.startsWith(comparableRoot + path.sep) ? realDir : null;
+    return fs.realpathSync(dir);
   } catch { return null; }
 }
 
@@ -283,11 +283,13 @@ function latestHandoff(cwd, requested, sessionId) {
     const exact = path.resolve(requested);
     if (!fs.existsSync(exact) || !fs.statSync(exact).isFile()) return null;
     const realTarget = fs.realpathSync(exact);
-    const comparableRoot = comparablePath(root);
     const comparableTarget = comparablePath(realTarget);
-    if (!(comparableTarget === comparableRoot || comparableTarget.startsWith(comparableRoot + path.sep))) return null;
     const dir = localBrainDir(cwd);
     if (!dir) return null;
+    const comparableRoot = comparablePath(root);
+    const comparableDir = comparablePath(dir);
+    if (!((comparableTarget === comparableRoot || comparableTarget.startsWith(comparableRoot + path.sep))
+      || comparableTarget === comparableDir || comparableTarget.startsWith(comparableDir + path.sep))) return null;
     const nonce = process.env.BM_HANDOFF_NONCE?.trim();
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (!nonce || !uuid.test(nonce)) return null;
@@ -359,6 +361,7 @@ function writeObservation(cwd, sessionId, usage, excerpt, submittedPrompt = "") 
   const dir = localBrainDir(cwd);
   if (!dir) return null;
   const file = handoffPath(cwd, sessionId);
+  if (!file) return null;
   const start = "<!-- brain-muscle:observation:start -->";
   const end = "<!-- brain-muscle:observation:end -->";
   const block = `${start}\n## 최신 관측\n- provider: codex\n- session: ${sessionId}\n- context: ${usage.percentage}% (${usage.used}/${usage.window})\n- observed: ${new Date().toISOString()}\n${end}`;
@@ -570,7 +573,7 @@ function main() {
     return;
   }
   process.stderr.write(`[brain-muscle] ctx ${usage.percentage}% — handoff 초안: ${file}\n`);
-  if (event === "user_prompt_submit") process.stderr.write(`[brain-muscle] ctx ${usage.percentage}% — handoff를 확인하세요: ${file}\n`);
+  if (event === "user_prompt_submit") process.stderr.write(`[brain-muscle] ctx ${usage.percentage}% — handoff 초안을 만들었습니다: ${file}\n자동 세션 전환은 하지 않습니다. 현재 작업을 마친 뒤 새 세션에서 이 파일을 확인하세요.\n`);
 }
 
 try {
