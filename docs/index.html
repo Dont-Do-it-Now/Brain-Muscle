@@ -1,401 +1,73 @@
-<!DOCTYPE html>
-<html lang="ko">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Brain Muscle — Claude Code & Codex 플러그인</title>
-  <meta name="description" content="Claude Code와 Codex를 위한 모델 라우팅, 컨텍스트 추적, 세션 handoff 플러그인">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brain &amp; Muscle — Local control for coding agents</title>
+  <meta name="description" content="Brain &amp; Muscle provides recoverable context handling, shared JSON settings, and explicit control for Codex CLI and Claude Code.">
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.min.css">
-  <script src="https://code.iconify.design/iconify-icon/2.3.0/iconify-icon.min.js"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: { sans: ['Pretendard', 'system-ui', 'sans-serif'] },
-          colors: {
-            accent: { DEFAULT: '#10b981', dark: '#059669', light: '#34d399' }
-          },
-          animation: {
-            'fade-up': 'fadeUp 0.6s ease forwards',
-            'float': 'float 4s ease-in-out infinite',
-          },
-          keyframes: {
-            fadeUp: { from: { opacity: '0', transform: 'translateY(1.5rem)' }, to: { opacity: '1', transform: 'translateY(0)' } },
-            float: { '0%,100%': { transform: 'translateY(0)' }, '50%': { transform: 'translateY(-8px)' } },
-          }
-        }
-      }
-    }
-  </script>
   <style>
-    * { word-break: keep-all; }
-    .grain { background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E"); }
-    .glass { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
-    .reveal { opacity: 0; transform: translateY(1.5rem); transition: opacity 0.6s ease, transform 0.6s ease; }
+    :root { color-scheme: dark; }
+    html { scroll-behavior: smooth; }
+    body { background: #0b0d0f; color: #e8eceb; font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .grid-bg { background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px); background-size: 32px 32px; }
+    .panel { background: rgba(19,23,25,.82); border: 1px solid rgba(255,255,255,.09); }
+    .muted { color: #9da8a5; }
+    .accent { color: #8ce1bd; }
+    .accent-bg { background: #8ce1bd; color: #0b0d0f; }
+    .reveal { opacity: 0; transform: translateY(16px); transition: opacity .5s ease, transform .5s ease; }
     .reveal.visible { opacity: 1; transform: translateY(0); }
-    code, pre { font-family: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace; }
-    .terminal { background: #0d1117; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; }
-    .terminal-bar { background: #161b22; border-radius: 12px 12px 0 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    pre { white-space: pre-wrap; }
   </style>
 </head>
-<body class="bg-zinc-950 text-zinc-100 antialiased overflow-x-hidden">
-
-  <!-- Noise grain overlay -->
-  <div class="grain fixed inset-0 z-[60] pointer-events-none opacity-30"></div>
-
-  <!-- Navigation -->
-  <nav class="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-full max-w-5xl px-4">
-    <div class="glass backdrop-blur-xl rounded-2xl px-6 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-2">
-        <div class="w-7 h-7 rounded-lg bg-accent flex items-center justify-center">
-          <iconify-icon icon="solar:brain-linear" class="text-zinc-950 text-sm"></iconify-icon>
-        </div>
-        <span class="font-bold text-sm tracking-tight">Brain Muscle</span>
+<body>
+  <div class="fixed inset-0 -z-10 grid-bg opacity-60"></div>
+  <header class="sticky top-0 z-20 border-b border-white/10 bg-[#0b0d0f]/90 backdrop-blur">
+    <nav class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4" aria-label="Main navigation">
+      <a class="font-semibold tracking-tight" href="#top">Brain <span class="accent">&amp;</span> Muscle</a>
+      <div class="hidden items-center gap-8 text-sm text-[#9da8a5] md:flex">
+        <a class="hover:text-white" href="#features">Features</a><a class="hover:text-white" href="#install">Install</a><a class="hover:text-white" href="#configuration">Configuration</a><a class="hover:text-white" href="#providers">Providers</a><a class="hover:text-white" href="#limits">Limits</a>
       </div>
-      <div class="hidden md:flex items-center gap-6 text-sm text-zinc-400">
-        <a href="#features" class="hover:text-zinc-100 transition-colors">기능</a>
-        <a href="#install" class="hover:text-zinc-100 transition-colors">설치</a>
-        <a href="#usage" class="hover:text-zinc-100 transition-colors">사용법</a>
-      </div>
-      <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank"
-         class="flex items-center gap-2 text-sm bg-zinc-800 hover:bg-zinc-700 px-4 py-2 rounded-xl transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
-        <iconify-icon icon="solar:github-linear"></iconify-icon>
-        GitHub
-      </a>
-    </div>
-  </nav>
+      <a class="rounded-lg border border-white/15 px-4 py-2 text-sm hover:border-[#8ce1bd]" href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank" rel="noreferrer">GitHub</a>
+    </nav>
+  </header>
 
-  <!-- Hero -->
-  <section class="min-h-[100dvh] flex items-center pt-24 pb-16">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-20 items-center">
-        <!-- Left: Text -->
-        <div>
-          <div class="inline-flex items-center gap-2 glass rounded-full px-4 py-2 text-sm text-accent mb-8">
-            <span class="w-1.5 h-1.5 rounded-full bg-accent animate-pulse"></span>
-            Claude Code + Codex CLI 플러그인
-          </div>
-          <h1 class="text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight leading-tight text-zinc-50 mb-6">
-            에이전트 세션을<br>
-            <span class="text-accent">직접 제어하세요</span>
-          </h1>
-          <p class="text-lg text-zinc-400 leading-relaxed max-w-[52ch] mb-10">
-            모델 라우팅 정책 설정, 컨텍스트 사용량 추적, 세션 handoff까지.
-            Claude Code와 Codex에서 동일한 CLI 한 줄로 작동합니다.
-          </p>
-          <div class="flex flex-col sm:flex-row gap-4">
-            <a href="#install"
-               class="inline-flex items-center justify-center gap-2 bg-accent hover:bg-accent-dark text-zinc-950 font-semibold px-8 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
-              <iconify-icon icon="solar:download-linear"></iconify-icon>
-              지금 설치하기
-            </a>
-            <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank"
-               class="inline-flex items-center justify-center gap-2 glass hover:bg-white/5 text-zinc-300 font-medium px-8 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
-              <iconify-icon icon="solar:star-linear"></iconify-icon>
-              GitHub에서 보기
-            </a>
-          </div>
-        </div>
+  <main id="top">
+    <section class="mx-auto grid max-w-6xl gap-12 px-6 pb-24 pt-24 lg:grid-cols-[1.05fr_.95fr] lg:items-center lg:pt-32">
+      <div><p class="accent mb-6 text-sm font-medium uppercase tracking-[.18em]">Local-first agent control</p><h1 class="max-w-3xl text-5xl font-semibold leading-tight tracking-[-.04em] md:text-7xl">Keep the context.<br><span class="accent">Keep the control.</span></h1><p class="muted mt-8 max-w-2xl text-lg leading-8">Brain &amp; Muscle is a small <code>bm</code> CLI for Codex CLI and Claude Code. It keeps settings explicit, preserves recoverable originals, and never pretends an unverified host capability is native.</p><div class="mt-8 flex flex-wrap gap-4"><a class="accent-bg rounded-lg px-5 py-3 text-sm font-semibold" href="#install">Install guide</a><a class="rounded-lg border border-white/15 px-5 py-3 text-sm font-medium hover:border-[#8ce1bd]" href="#limits">See support boundaries</a></div><div class="mt-8 flex flex-wrap gap-3 text-xs text-[#9da8a5]"><span class="rounded-full border border-white/10 px-3 py-2">Node.js 18+</span><span class="rounded-full border border-white/10 px-3 py-2"><code>bm</code> command</span><span class="rounded-full border border-white/10 px-3 py-2"><code>.bm/</code> project data</span></div></div>
+      <div class="panel rounded-2xl p-2 shadow-2xl shadow-black/30"><div class="flex items-center gap-2 border-b border-white/10 px-4 py-3 text-xs text-[#9da8a5]"><span class="h-2 w-2 rounded-full bg-[#f28b82]"></span><span class="h-2 w-2 rounded-full bg-[#e5c07b]"></span><span class="h-2 w-2 rounded-full bg-[#8ce1bd]"></span><span class="ml-2">Brain &amp; Muscle</span></div><pre class="p-6 text-sm leading-7 text-[#cbd5d1]"><span class="accent">$</span> bm doctor
+project: ./my-project
+codex:  installed / auth hint / connection unknown
+claude: installed / auth hint / connection unknown
 
-        <!-- Right: Terminal TUI mockup -->
-        <div class="animate-float">
-          <div class="terminal shadow-2xl shadow-black/60">
-            <div class="terminal-bar px-4 py-3 flex items-center gap-2">
-              <div class="w-3 h-3 rounded-full bg-red-500/70"></div>
-              <div class="w-3 h-3 rounded-full bg-yellow-500/70"></div>
-              <div class="w-3 h-3 rounded-full bg-green-500/70"></div>
-              <span class="ml-3 text-xs text-zinc-500">bm</span>
-            </div>
-            <div class="p-5 text-sm font-mono leading-relaxed">
-              <div class="text-zinc-300 font-bold mb-3">Brain Muscle</div>
-              <div class="text-zinc-600 mb-4">────────────────────────────────────────────</div>
-              <div class="mb-1"><span class="text-zinc-500">  mode    :</span> <span class="text-accent font-semibold">[3]</span> <span class="text-zinc-300">balanced — haiku, sonnet, opus</span></div>
-              <div class="mb-1"><span class="text-zinc-500">  resume  :</span> <span class="text-zinc-400">[OFF]</span></div>
-              <div class="mb-1"><span class="text-zinc-500">  status  :</span> <span class="text-green-400">idle</span></div>
-              <div class="mb-4"><span class="text-zinc-500">  context :</span> <span class="text-yellow-400">63%</span> <span class="text-zinc-600">(126000/200000)</span></div>
-              <div class="text-zinc-600 mb-4">────────────────────────────────────────────</div>
-              <div class="text-zinc-500">  <span class="text-zinc-300">[1-5]</span> set mode  <span class="text-zinc-300">[r]</span> toggle resume  <span class="text-zinc-300">[q]</span> quit</div>
-              <div class="mt-4 flex">
-                <span class="text-accent">▍</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
+<span class="accent">$</span> bm config set mode 4
+saved(project): mode</pre></div>
+    </section>
 
-  <!-- Metrics strip -->
-  <section class="border-y border-zinc-800/60 py-10">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-        <div class="reveal">
-          <div class="text-3xl font-bold text-zinc-50 mb-1">4개</div>
-          <div class="text-sm text-zinc-500">검증된 hook 이벤트</div>
-        </div>
-        <div class="reveal" style="transition-delay:0.1s">
-          <div class="text-3xl font-bold text-zinc-50 mb-1">1-5</div>
-          <div class="text-sm text-zinc-500">모델 라우팅 모드</div>
-        </div>
-        <div class="reveal" style="transition-delay:0.2s">
-          <div class="text-3xl font-bold text-zinc-50 mb-1">0개</div>
-          <div class="text-sm text-zinc-500">외부 의존성</div>
-        </div>
-        <div class="reveal" style="transition-delay:0.3s">
-          <div class="text-3xl font-bold text-zinc-50 mb-1">MIT</div>
-          <div class="text-sm text-zinc-500">오픈소스 라이선스</div>
-        </div>
-      </div>
-    </div>
-  </section>
+    <section id="features" class="mx-auto max-w-6xl px-6 py-24"><div class="reveal max-w-2xl"><p class="accent text-sm font-medium uppercase tracking-[.18em]">What it does</p><h2 class="mt-4 text-3xl font-semibold tracking-tight md:text-5xl">Small boundaries. Honest state.</h2><p class="muted mt-6 leading-7">The CLI and agent Skill read the same JSON configuration. Local controls stay available even when no model call can be made.</p></div><div class="mt-12 grid gap-4 md:grid-cols-2"><article class="panel reveal rounded-2xl p-8"><p class="accent text-sm">01 / Recoverable context</p><h3 class="mt-4 text-xl font-semibold">Shrink only when it helps</h3><p class="muted mt-4 leading-7">Repeated lines and excess blank space can be reduced at an explicit stdin boundary. The original is stored under <code>.bm/recovery/</code> with a SHA-256 reference.</p></article><article class="panel reveal rounded-2xl p-8"><p class="accent text-sm">02 / One configuration</p><h3 class="mt-4 text-xl font-semibold">TUI and agent commands agree</h3><p class="muted mt-4 leading-7">Use <code>bm config</code>, the TUI, or the installed Skill. Effective priority is default, global, project, provider, session, then task.</p></article><article class="panel reveal rounded-2xl p-8"><p class="accent text-sm">03 / Provider awareness</p><h3 class="mt-4 text-xl font-semibold">Unknown is a valid state</h3><p class="muted mt-4 leading-7">Installed, authenticated, connected, and runnable are reported separately. Brain &amp; Muscle does not select a session from a stale record.</p></article><article class="panel reveal rounded-2xl p-8"><p class="accent text-sm">04 / Guardrails</p><h3 class="mt-4 text-xl font-semibold">Local limits before execution</h3><p class="muted mt-4 leading-7">Per-task attempts, parallel work, and runtime limits are recorded in <code>.bm/state/</code>. Auto-resume is OFF by default.</p></article></div></section>
 
-  <!-- Features Bento Grid -->
-  <section id="features" class="py-24">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div class="mb-14 reveal">
-        <div class="text-sm text-accent font-medium mb-3">기능</div>
-        <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50">
-          에이전트 세션 제어에<br>필요한 것만
-        </h2>
-      </div>
+    <section id="install" class="border-y border-white/10 bg-[#101416] py-24"><div class="mx-auto max-w-6xl px-6"><div class="reveal max-w-2xl"><p class="accent text-sm font-medium uppercase tracking-[.18em]">Install</p><h2 class="mt-4 text-3xl font-semibold tracking-tight md:text-5xl">Start locally, then approve integrations.</h2><p class="muted mt-6 leading-7">The package is not published to npm yet. Use the repository or a local packed tarball until a public release is announced.</p></div><div class="mt-12 grid gap-8 lg:grid-cols-2"><div class="reveal"><h3 class="text-xl font-semibold">From the repository</h3><pre class="panel mt-4 rounded-xl p-6 text-sm leading-7"><span class="accent">$</span> git clone https://github.com/Dont-Do-it-Now/Brain-Muscle
+<span class="accent">$</span> cd Brain-Muscle
+<span class="accent">$</span> npm install
+<span class="accent">$</span> npm pack
+<span class="accent">$</span> npm exec --package ./brain-muscle-cli-0.1.0.tgz -- bm --help</pre></div><div class="reveal"><h3 class="text-xl font-semibold">First-run setup</h3><pre class="panel mt-4 rounded-xl p-6 text-sm leading-7"><span class="accent">$</span> bm setup
+<span class="accent">$</span> bm setup --apply
+<span class="accent">$</span> bm doctor
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <!-- Large card: TUI -->
-        <div class="md:col-span-2 glass rounded-2xl p-7 reveal">
-          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
-            <iconify-icon icon="solar:monitor-smartphone-linear" class="text-accent text-xl"></iconify-icon>
-          </div>
-          <h3 class="text-xl font-bold text-zinc-100 mb-2">인터랙티브 TUI</h3>
-          <p class="text-zinc-400 leading-relaxed mb-5">
-            <code class="text-accent text-sm">bm</code>만 입력하면 모드 변경, resume 토글을 키 하나로 처리합니다.
-            서브커맨드를 외울 필요가 없습니다.
-          </p>
-          <div class="terminal text-xs font-mono p-4 leading-relaxed">
-            <span class="text-zinc-500">$</span> <span class="text-zinc-300">bm</span><br>
-            <span class="text-zinc-500">  [1-5] set mode  [r] toggle resume  [q] quit</span>
-          </div>
-        </div>
+# Remove only an unchanged B&amp;M Skill
+<span class="accent">$</span> bm setup --remove</pre><p class="muted mt-4 text-sm leading-6">Setup discovers Codex and Claude, previews changes, and creates only missing Skill files. It does not bypass host trust or authentication.</p></div></div></div></section>
 
-        <!-- Mode routing -->
-        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.1s">
-          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
-            <iconify-icon icon="solar:routing-2-linear" class="text-accent text-xl"></iconify-icon>
-          </div>
-          <h3 class="text-xl font-bold text-zinc-100 mb-2">모델 라우팅</h3>
-          <p class="text-zinc-400 leading-relaxed">
-            1~5단계 정책으로 haiku, sonnet, opus 사용 범위를 설정합니다.
-          </p>
-          <div class="mt-4 space-y-1 text-xs font-mono">
-            <div class="flex justify-between"><span class="text-zinc-500">1</span><span class="text-zinc-400">local / haiku</span></div>
-            <div class="flex justify-between"><span class="text-zinc-500">3</span><span class="text-accent">haiku, sonnet, opus</span></div>
-            <div class="flex justify-between"><span class="text-zinc-500">5</span><span class="text-zinc-400">sonnet, opus max</span></div>
-          </div>
-        </div>
+    <section id="configuration" class="mx-auto max-w-6xl px-6 py-24"><div class="reveal max-w-3xl"><p class="accent text-sm font-medium uppercase tracking-[.18em]">Configuration</p><h2 class="mt-4 text-3xl font-semibold tracking-tight md:text-5xl">Configure intent, not a pile of flags.</h2><p class="muted mt-6 leading-7">Every command below reads or writes the same JSON schema used by the TUI and the agent Skill. Values are saved atomically. Project data stays in <code>.bm/</code>; global settings use the operating system user configuration directory.</p></div><div class="mt-12 grid gap-4 lg:grid-cols-2"><article class="panel reveal rounded-2xl p-8"><h3 class="text-xl font-semibold">Read and change settings</h3><dl class="mt-6 space-y-5 text-sm leading-6"><div><dt class="accent"><code>bm config get</code></dt><dd class="muted mt-1">Print the effective configuration after applying priority rules.</dd></div><div><dt class="accent"><code>bm config set mode 4</code></dt><dd class="muted mt-1">Set optimization intensity for this project. Mode is a policy level from 1 to 5, not a guessed model name.</dd></div><div><dt class="accent"><code>bm config set --global mode 3</code></dt><dd class="muted mt-1">Set a user-wide default without changing project-specific overrides.</dd></div><div><dt class="accent"><code>bm config set --provider codex mode 2</code></dt><dd class="muted mt-1">Override the policy only when the Codex adapter is active.</dd></div></dl></article><article class="panel reveal rounded-2xl p-8"><h3 class="text-xl font-semibold">Understand runtime state</h3><dl class="mt-6 space-y-5 text-sm leading-6"><div><dt class="accent"><code>bm doctor</code></dt><dd class="muted mt-1">Separate installation, authentication hints, connection state, and runnable state. Unknown is reported instead of guessed.</dd></div><div><dt class="accent"><code>bm status</code></dt><dd class="muted mt-1">Print effective routing, resume policy, project data location, and provider diagnostics.</dd></div><div><dt class="accent"><code>bm route</code></dt><dd class="muted mt-1">Show the selected intensity tier and model/Effort provenance. Without a session event, model and Effort remain unknown.</dd></div><div><dt class="accent"><code>bm resume on</code></dt><dd class="muted mt-1">Enable the task-scoped resume policy. It does not resurrect a closed session or submit automatically without a verified host path.</dd></div></dl></article></div><div class="panel reveal mt-4 rounded-2xl p-8"><h3 class="text-xl font-semibold">Handoff is a contract first</h3><p class="muted mt-4 max-w-3xl leading-7"><code>bm handoff check --to claude</code> reports whether the target has an installation and authentication hint. <code>bm handoff create</code> writes a structured local contract containing the goal, files, constraints, and acceptance criteria. Cross-provider execution requires explicit consent and is currently not started automatically.</p><pre class="mt-6 rounded-xl bg-[#0b0d0f] p-6 text-sm leading-7"><span class="accent">$</span> bm handoff create --to claude \
+    --goal "Review the storage boundary" \
+    --file src/config.mjs \
+    --acceptance "Report path and permission risks"</pre></div></section>
 
-        <!-- Context tracking -->
-        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.15s">
-          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
-            <iconify-icon icon="solar:chart-linear" class="text-accent text-xl"></iconify-icon>
-          </div>
-          <h3 class="text-xl font-bold text-zinc-100 mb-2">컨텍스트 추적</h3>
-          <p class="text-zinc-400 leading-relaxed">
-            세션 기록에서 토큰 사용량을 읽어 임계치 도달 시 handoff 초안을 자동 생성합니다.
-          </p>
-        </div>
+    <section id="providers" class="border-y border-white/10 bg-[#101416] py-24"><div class="mx-auto max-w-6xl px-6"><div class="reveal max-w-2xl"><p class="accent text-sm font-medium uppercase tracking-[.18em]">Provider setup</p><h2 class="mt-4 text-3xl font-semibold tracking-tight md:text-5xl">Codex and Claude, separately documented.</h2></div><div class="mt-12 grid gap-4 lg:grid-cols-2"><article class="panel reveal rounded-2xl p-8"><div class="flex items-center justify-between"><h3 class="text-2xl font-semibold">Claude Code</h3><span class="rounded-full bg-[#8ce1bd]/10 px-3 py-2 text-xs accent">PostToolUse source</span></div><ol class="muted mt-8 space-y-4 text-sm leading-6"><li><span class="mr-3 accent">1</span>Run <code>bm setup</code> and review the Skill preview.</li><li><span class="mr-3 accent">2</span>Run <code>bm setup --apply</code> to create the missing Skill only.</li><li><span class="mr-3 accent">3</span>Launch with <code>bm run claude</code>; B&amp;M supplies its own <code>--plugin-dir</code> unless you supply one.</li><li><span class="mr-3 accent">4</span>Validate a checkout with <code>claude plugin validate .</code>.</li></ol><p class="mt-8 border-t border-white/10 pt-6 text-sm leading-6 text-[#e5c07b]">The hook can prepare a recoverable <code>PostToolUse</code> response, but real host acceptance still depends on Claude project trust.</p></article><article class="panel reveal rounded-2xl p-8"><div class="flex items-center justify-between"><h3 class="text-2xl font-semibold">Codex CLI</h3><span class="rounded-full bg-white/10 px-3 py-2 text-xs text-[#cbd5d1]">record-only</span></div><ol class="muted mt-8 space-y-4 text-sm leading-6"><li><span class="mr-3 accent">1</span>Run <code>bm setup</code> to inspect the installed CLI.</li><li><span class="mr-3 accent">2</span>Run <code>bm setup --apply</code> to create the missing Skill only.</li><li><span class="mr-3 accent">3</span>Launch with <code>bm run codex</code>.</li><li><span class="mr-3 accent">4</span>Review and approve project hooks in Codex when prompted.</li></ol><p class="mt-8 border-t border-white/10 pt-6 text-sm leading-6 text-[#e5c07b]">Codex session hooks record state. Tool-output replacement is intentionally disabled until its host contract is verified.</p></article></div></div></section>
 
-        <!-- Handoff -->
-        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.2s">
-          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
-            <iconify-icon icon="solar:transfer-horizontal-linear" class="text-accent text-xl"></iconify-icon>
-          </div>
-          <h3 class="text-xl font-bold text-zinc-100 mb-2">세션 Handoff</h3>
-          <p class="text-zinc-400 leading-relaxed">
-            목표·완료·다음 작업을 Markdown으로 저장하고 새 세션에 그대로 전달합니다.
-          </p>
-        </div>
+    <section id="limits" class="mx-auto max-w-6xl px-6 py-24"><div class="reveal max-w-2xl"><p class="accent text-sm font-medium uppercase tracking-[.18em]">Support boundaries</p><h2 class="mt-4 text-3xl font-semibold tracking-tight md:text-5xl">What is real, and what is not claimed.</h2></div><div class="mt-12 overflow-hidden rounded-2xl border border-white/10"><div class="grid grid-cols-[1fr_1fr] border-b border-white/10 bg-white/[.03] px-6 py-4 text-sm font-medium"><span>Capability</span><span>Status</span></div><div class="grid grid-cols-[1fr_1fr] border-b border-white/10 px-6 py-5 text-sm"><span class="muted">CLI, .bm storage, shared JSON config</span><span class="accent">Implemented</span></div><div class="grid grid-cols-[1fr_1fr] border-b border-white/10 px-6 py-5 text-sm"><span class="muted">Local compression and SHA-256 recovery</span><span class="accent">Implemented</span></div><div class="grid grid-cols-[1fr_1fr] border-b border-white/10 px-6 py-5 text-sm"><span class="muted">Real provider connection and model provenance</span><span class="text-[#e5c07b]">Unknown until host evidence exists</span></div><div class="grid grid-cols-[1fr_1fr] border-b border-white/10 px-6 py-5 text-sm"><span class="muted">Cross-provider handoff execution</span><span class="text-[#e5c07b]">Contract only</span></div><div class="grid grid-cols-[1fr_1fr] px-6 py-5 text-sm"><span class="muted">Quota reset auto-resume</span><span class="text-[#e5c07b]">Disabled</span></div></div></section>
+  </main>
 
-        <!-- Two CLIs card -->
-        <div class="glass rounded-2xl p-7 reveal" style="transition-delay:0.25s">
-          <div class="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center mb-5">
-            <iconify-icon icon="solar:terminal-linear" class="text-accent text-xl"></iconify-icon>
-          </div>
-          <h3 class="text-xl font-bold text-zinc-100 mb-2">Claude & Codex</h3>
-          <p class="text-zinc-400 leading-relaxed">
-            두 에이전트에서 동일한 <code class="text-accent text-xs">bm</code> CLI와 hook 경로로 작동합니다.
-          </p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Install -->
-  <section id="install" class="py-24 border-t border-zinc-800/60">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-16 items-start">
-        <div class="reveal">
-          <div class="text-sm text-accent font-medium mb-3">설치</div>
-          <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50 mb-6">
-            한 줄로 끝납니다
-          </h2>
-          <p class="text-zinc-400 leading-relaxed max-w-[48ch]">
-            소스를 받을 필요가 없습니다. npm 전역 설치가 빌드와 hook 등록까지 한 번에 처리합니다.
-          </p>
-        </div>
-
-        <div class="space-y-5 reveal" style="transition-delay:0.1s">
-          <!-- Claude Code -->
-          <div>
-            <div class="text-xs text-zinc-500 font-medium mb-2 uppercase tracking-widest">Claude Code</div>
-            <p class="text-xs text-zinc-500 mb-2">If npx is not available, install Node.js LTS and open a new terminal.</p>
-            <div class="terminal">
-              <div class="terminal-bar px-4 py-2.5 flex items-center gap-2">
-                <div class="w-2.5 h-2.5 rounded-full bg-red-500/60"></div>
-                <div class="w-2.5 h-2.5 rounded-full bg-yellow-500/60"></div>
-                <div class="w-2.5 h-2.5 rounded-full bg-green-500/60"></div>
-              </div>
-              <div class="p-4 text-sm font-mono">
-                <span class="text-zinc-500">$</span> <span class="text-accent">npx --yes "Dont-Do-it-Now/Brain-Muscle"</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Codex -->
-          <div>
-            <div class="text-xs text-zinc-500 font-medium mb-2 uppercase tracking-widest">Codex</div>
-            <div class="terminal">
-              <div class="terminal-bar px-4 py-2.5 flex items-center gap-2">
-                <div class="w-2.5 h-2.5 rounded-full bg-red-500/60"></div>
-                <div class="w-2.5 h-2.5 rounded-full bg-yellow-500/60"></div>
-                <div class="w-2.5 h-2.5 rounded-full bg-green-500/60"></div>
-              </div>
-              <div class="p-4 text-sm font-mono leading-relaxed">
-                <div><span class="text-zinc-500">$</span> <span class="text-accent">codex plugin marketplace add "Dont-Do-it-Now/Brain-Muscle" --ref master</span></div>
-                <div><span class="text-zinc-500">$</span> <span class="text-zinc-300">codex plugin add brain-muscle@brain-muscle</span></div>
-              </div>
-            </div>
-          </div>
-
-          <p class="text-xs text-zinc-600">
-            이동하면 hook 경로가 깨집니다. <code class="text-zinc-500">brain-muscle</code>을 다시 실행해 갱신하세요.
-          </p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Usage CLI -->
-  <section id="usage" class="py-24 border-t border-zinc-800/60">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div class="reveal mb-14">
-        <div class="text-sm text-accent font-medium mb-3">사용법</div>
-        <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50">
-          필요한 명령만 담았습니다
-        </h2>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div class="glass rounded-2xl p-6 reveal">
-          <h3 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest mb-4">기본 명령</h3>
-          <div class="font-mono text-sm space-y-2">
-            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm</code><span class="text-zinc-500">인터랙티브 TUI 실행</span></div>
-            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm status</code><span class="text-zinc-500">현재 상태 출력</span></div>
-            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm mode 3</code><span class="text-zinc-500">모드 설정 (1–5)</span></div>
-            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm resume on</code><span class="text-zinc-500">resume 플래그 활성화</span></div>
-            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm usage</code><span class="text-zinc-500">컨텍스트 토큰 사용량</span></div>
-            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm guard</code><span class="text-zinc-500">임계치 확인 + handoff 초안</span></div>
-            <div class="flex gap-4"><code class="text-accent w-28 shrink-0">bm models</code><span class="text-zinc-500">사용 가능 모델 목록</span></div>
-          </div>
-        </div>
-
-        <div class="glass rounded-2xl p-6 reveal" style="transition-delay:0.1s">
-          <h3 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest mb-4">모드 정책</h3>
-          <div class="font-mono text-sm space-y-2.5">
-            <div class="flex items-center gap-3">
-              <span class="w-5 text-zinc-500">1</span>
-              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:20%"></div></div>
-              <span class="text-zinc-500 text-xs w-24">local / haiku</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="w-5 text-zinc-500">2</span>
-              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:40%"></div></div>
-              <span class="text-zinc-500 text-xs w-24">haiku, sonnet</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="w-5 text-accent font-bold">3</span>
-              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:60%"></div></div>
-              <span class="text-accent text-xs w-24">기본값 (all)</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="w-5 text-zinc-500">4</span>
-              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:80%"></div></div>
-              <span class="text-zinc-500 text-xs w-24">sonnet, opus</span>
-            </div>
-            <div class="flex items-center gap-3">
-              <span class="w-5 text-zinc-500">5</span>
-              <div class="flex-1 bg-zinc-800 rounded-full h-1.5"><div class="bg-accent rounded-full h-1.5" style="width:100%"></div></div>
-              <span class="text-zinc-500 text-xs w-24">opus max</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- CTA -->
-  <section class="py-24 border-t border-zinc-800/60">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center reveal">
-      <h2 class="text-4xl md:text-5xl font-bold tracking-tight leading-tight text-zinc-50 mb-6">
-        지금 바로 시작하세요
-      </h2>
-      <p class="text-zinc-400 text-lg mb-10 max-w-[44ch] mx-auto leading-relaxed">
-        소스 없이 npm 한 줄로 설치합니다.
-      </p>
-      <div class="flex flex-col sm:flex-row gap-4 justify-center">
-        <a href="#install"
-           class="inline-flex items-center justify-center gap-2 bg-accent hover:bg-accent-dark text-zinc-950 font-semibold px-10 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
-          <iconify-icon icon="solar:download-linear"></iconify-icon>
-          설치 가이드 보기
-        </a>
-        <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank"
-           class="inline-flex items-center justify-center gap-2 glass hover:bg-white/5 text-zinc-300 font-medium px-10 py-4 rounded-xl text-base transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]">
-          <iconify-icon icon="solar:github-linear"></iconify-icon>
-          소스 보기
-        </a>
-      </div>
-    </div>
-  </section>
-
-  <!-- Footer -->
-  <footer class="border-t border-zinc-800/60 py-10">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-4">
-      <div class="flex items-center gap-2">
-        <div class="w-6 h-6 rounded-lg bg-accent flex items-center justify-center">
-          <iconify-icon icon="solar:brain-linear" class="text-zinc-950 text-xs"></iconify-icon>
-        </div>
-        <span class="font-bold text-sm">Brain Muscle</span>
-        <span class="text-zinc-600 text-sm ml-2">MIT License</span>
-      </div>
-      <div class="flex items-center gap-6 text-sm text-zinc-500">
-        <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank" class="hover:text-zinc-300 transition-colors flex items-center gap-1.5">
-          <iconify-icon icon="solar:github-linear"></iconify-icon>
-          GitHub
-        </a>
-        <a href="https://github.com/Dont-Do-it-Now/Brain-Muscle/blob/master/README.md" target="_blank" class="hover:text-zinc-300 transition-colors">
-          README
-        </a>
-      </div>
-    </div>
-  </footer>
-
-  <script>
-    // Scroll reveal
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(e => {
-        if (e.isIntersecting) { e.target.classList.add('visible'); observer.unobserve(e.target); }
-      });
-    }, { threshold: 0.1 });
-    document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
-  </script>
+  <footer class="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-12 text-sm text-[#9da8a5] md:flex-row md:items-center md:justify-between"><span>Brain &amp; Muscle · Apache-2.0</span><span><code>bm</code> · local data in <code>.bm/</code></span><a class="hover:text-white" href="https://github.com/Dont-Do-it-Now/Brain-Muscle" target="_blank" rel="noreferrer">View source on GitHub</a></footer>
+  <script>const observer = new IntersectionObserver((entries) => entries.forEach((entry) => { if (entry.isIntersecting) entry.target.classList.add('visible'); }), { threshold: .12 }); document.querySelectorAll('.reveal').forEach((element) => observer.observe(element));</script>
 </body>
 </html>

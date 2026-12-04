@@ -1,32 +1,177 @@
 # Brain & Muscle
 
-Brain & Muscle은 로컬 CLI 경계와 복구 가능한 컨텍스트 축약 원칙을 기반으로 하는 독립 CLI입니다.
+Brain & Muscle is a local-first `bm` CLI for Codex CLI and Claude Code. It uses recoverable context handling, explicit provider state, shared JSON settings, and local execution guardrails.
+
+## Install
+
+The package is not published to npm yet. Install from the repository and verify a local package tarball:
 
 ```sh
-bm doctor
+git clone https://github.com/Dont-Do-it-Now/Brain-Muscle
+cd Brain-Muscle
+npm install
+npm pack
+npm exec --package ./brain-muscle-cli-0.1.0.tgz -- bm --help
+```
+
+First-run setup is deliberately preview-first:
+
+```sh
+bm setup          # discover Codex and Claude; show the planned changes
+bm setup --apply  # create only missing B&M Skill files
+bm doctor         # inspect installation and authentication hints
+```
+
+`bm setup --apply` never bypasses provider authentication or host trust. Removal is explicit and only deletes a Skill whose contents still exactly match the B&M-managed source:
+
+```sh
+bm setup --remove
+```
+
+## Claude Code
+
+Use Claude through the session wrapper so the package plugin is available for that run:
+
+```sh
 bm setup
 bm setup --apply
-bm setup --remove
-bm status
-bm route
-bm config get
-bm config set mode 4
-bm config set --global mode 3
-bm config set --provider codex mode 2
-bm resume on
-bm resume status
-bm handoff check --to claude
-bm handoff create --to claude --goal "검토 작업" --file src/index.ts --acceptance "검토 결과 저장"
+bm run claude
+```
+
+Unless you provide `--plugin-dir` yourself, `bm run claude` supplies B&M's own plugin directory. Validate the plugin manifest without making a model call:
+
+```sh
+claude plugin validate .
+```
+
+The Claude `PostToolUse` hook can prepare a recoverable output replacement. Actual hook execution still depends on Claude's project trust and host acceptance.
+
+## Codex CLI
+
+Codex uses the project/plugin hook boundary and requires its own trust review:
+
+```sh
+bm setup
+bm setup --apply
 bm run codex
 ```
 
-프로젝트 데이터는 `.bm/`에 저장됩니다. 설정은 TUI와 에이전트 Skill 명령이 같은 JSON 스키마를 사용합니다. 사용자 원문은 기본적으로 재작성하지 않으며, 축약 시 SHA-256 복구 원문을 `.bm/recovery/`에 보존합니다.
+Codex session hooks record local session state. Tool-output replacement is intentionally disabled until the host replacement contract is verified.
 
-현재 구현은 Codex/Claude 설치 감지, 인증 흔적과 실행 가능 상태 구분, 로컬 설정·자동 재개 제어, stdin 축약/복구, Claude `PostToolUse` 출력 교체 응답 생성, 기본 실행 위임, 구조화된 handoff 계약 생성을 제공합니다. 실제 hook 설치·신뢰·host 수용, 양방향 handoff 실행, quota 이벤트 기반 자동 재개, TUI 한글 폭·리사이즈 전 범위는 아직 호스트별 검증 전이므로 지원 완료로 표시하지 않습니다.
+## Configuration
 
-Codex와 Claude hook은 세션 상태만 `.bm/state/`에 기록하며 사용자 prompt 원문을 저장하거나 입력을 교체하지 않습니다. hook 설치·신뢰·실제 host 실행은 각 CLI의 프로젝트 승인 정책에 따라 별도 확인이 필요합니다.
+The TUI, `bm config`, and the installed agent Skill use the same JSON schema. Configuration is resolved in this order:
 
-설정 우선순위는 기본값 → 전역 → 프로젝트 → 공급자(`--provider`) → 세션(`--session`) → 작업(`--task`)입니다. 명령으로 지정한 범위와 hook/실행 환경의 `BM_PROVIDER`, `BM_SESSION_ID`, `BM_TASK_ID`가 같은 JSON 구조를 사용합니다.
+```text
+defaults → global → project → provider → session → task
+```
 
-`bm run`은 작업별 시도 횟수, 동시 작업 수, 최대 실행 시간을 `.bm/state/`에서 관리하며 한도를 넘으면 실행하지 않습니다.
-`bm run claude`는 사용자가 `--plugin-dir`를 지정하지 않은 경우 B&M plugin root를 명시적으로 연결합니다. Codex는 host의 project/plugin trust 정책을 따릅니다.
+Project data is stored in `.bm/`. Global settings use the operating system's user configuration directory. Writes are atomic.
+
+### Read the effective configuration
+
+```sh
+bm config get
+```
+
+This prints the merged configuration currently in effect, including the selected optimization mode, context policy, handoff policy, resume policy, and guardrails.
+
+### Set optimization intensity
+
+```sh
+bm config set mode 4
+```
+
+`mode` is an optimization policy from 1 to 5. It is not a guessed model name and does not silently replace the provider's current model. Without a verified session event, model and Effort remain `unknown`.
+
+### Set a global default
+
+```sh
+bm config set --global mode 3
+```
+
+This changes the user-wide default. A project or narrower scope can override it without modifying the global file.
+
+### Set a provider-specific policy
+
+```sh
+bm config set --provider codex mode 2
+```
+
+Provider overrides apply only when the matching provider context is active. Session and task scopes are also available:
+
+```sh
+bm config set --session SESSION_ID mode 3
+bm config set --task TASK_ID resume.enabled true
+```
+
+### Resume policy
+
+```sh
+bm resume on
+bm resume off
+bm resume status
+```
+
+Resume is OFF by default and task-scoped. `bm resume on` changes policy; it does not resurrect a closed session or submit a new model call without a verified host path. `bm resume status` shows active local tasks and whether automatic submission is enabled.
+
+### Provider and routing state
+
+```sh
+bm doctor
+bm status
+bm route
+```
+
+Installed, authenticated, connected, and runnable are reported separately. An authentication file is only an authentication hint; it is not proof that a current session is connected or runnable.
+
+## Context recovery
+
+Explicit stdin compression keeps the original when the result is smaller:
+
+```sh
+some-command | bm compress
+bm recover sha256:<hash>
+```
+
+Original bytes are stored in `.bm/recovery/` and verified with SHA-256. Code blocks, commands, errors, stack traces, and diff-like lines are preserved. If compression is not smaller, input passes through unchanged.
+
+## Handoff contracts
+
+Handoff is a local contract first. Check the target before preparing one:
+
+```sh
+bm handoff check --to claude
+bm handoff create --to claude \
+  --goal "Review the storage boundary" \
+  --file src/config.mjs \
+  --acceptance "Report path and permission risks"
+```
+
+Contracts contain the goal, related files, constraints, and acceptance criteria. Cross-provider execution requires explicit consent and is not started automatically.
+
+## Support boundaries
+
+Implemented locally:
+
+- `bm` CLI, `.bm/` state, atomic JSON configuration, TUI/Skill schema parity
+- provider discovery and conservative state reporting
+- recoverable context compression and SHA-256 restoration
+- Claude `PostToolUse` response generation
+- task attempts, parallel-task, and runtime guardrails
+- setup preview, create-only Skill installation, and safe removal
+
+Not claimed as complete:
+
+- real provider session connection or model/Effort application
+- Codex tool-output replacement
+- cross-provider handoff execution
+- quota-reset automatic resume
+- public npm `@latest` installation
+- macOS/Linux runtime evidence until the CI matrix runs there
+
+See [`capability-matrix.md`](capability-matrix.md) and [`docs/11_CAVEMAN_REUSE_MATRIX.md`](docs/11_CAVEMAN_REUSE_MATRIX.md) in a source checkout for the detailed evidence boundary.
+
+## License
+
+Apache-2.0. See [`NOTICE`](NOTICE) for attribution and third-party notices.
