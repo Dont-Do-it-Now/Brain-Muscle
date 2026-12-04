@@ -7,12 +7,6 @@ export interface ModelPolicy {
     claudeEffort: "low" | "medium" | "high";
     description: string;
 }
-export declare const KNOWN_MODELS: {
-    readonly haiku: "claude-haiku-5-5";
-    readonly sonnet: "claude-sonnet-4-6";
-    readonly opus: "claude-opus-5-5";
-    readonly local: "local";
-};
 export declare const POLICIES: Record<Mode, ModelPolicy>;
 export declare function getPolicy(mode: Mode): ModelPolicy;
 export declare function isModelAllowed(mode: Mode, modelId: string): boolean;

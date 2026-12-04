@@ -1,5 +1,13 @@
 export type Status = "idle" | "running" | "waiting_for_quota" | "paused" | "completed" | "error";
 export type ResumeScope = "task" | "session" | "global";
+export type ContextMode = "auto" | "native-only" | "lightweight" | "disabled";
+export interface BmSettings {
+    contextMode: ContextMode;
+    handoffEnabled: boolean;
+    subagentAutoSelect: boolean;
+    effortAutoReduce: boolean;
+    explicitPromotion: boolean;
+}
 export interface BmState {
     schema_version: 1;
     plugin: "brain-muscle";
@@ -35,6 +43,7 @@ export interface BmState {
         retry_at: string | null;
         owner: "brain-muscle";
     };
+    settings?: BmSettings;
 }
 export declare function writeState(state: BmState): void;
 export declare function readState(instanceId: string): BmState | null;

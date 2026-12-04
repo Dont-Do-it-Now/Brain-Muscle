@@ -12,6 +12,15 @@ export type Status =
   | "error";
 
 export type ResumeScope = "task" | "session" | "global";
+export type ContextMode = "auto" | "native-only" | "lightweight" | "disabled";
+
+export interface BmSettings {
+  contextMode: ContextMode;
+  handoffEnabled: boolean;
+  subagentAutoSelect: boolean;
+  effortAutoReduce: boolean;
+  explicitPromotion: boolean;
+}
 
 export interface BmState {
   schema_version: 1;
@@ -50,6 +59,7 @@ export interface BmState {
     retry_at: string | null;
     owner: "brain-muscle";
   };
+  settings?: BmSettings;
 }
 
 const HEARTBEAT_TTL_S = 20;
@@ -72,7 +82,8 @@ function ensureDir(dir: string): void {
 }
 
 function statePath(instanceId: string): string {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(instanceId)) {
+  const isNilUuid = instanceId === "00000000-0000-0000-0000-000000000000";
+  if (!isNilUuid && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(instanceId)) {
     throw new Error(`잘못된 instance_id 형식: ${instanceId}`);
   }
   return path.join(interopDir(), `${instanceId}.json`);
@@ -165,6 +176,13 @@ export function newState(overrides: Partial<BmState> = {}): BmState {
     model: { requested: null, actual: null, effort: null },
     context: { original_tokens: null, submitted_tokens: null, measurement: "unknown" },
     resume: { enabled: false, scope: "task", retry_at: null, owner: "brain-muscle" },
+    settings: {
+      contextMode: "auto",
+      handoffEnabled: true,
+      subagentAutoSelect: false,
+      effortAutoReduce: false,
+      explicitPromotion: false,
+    },
     ...overrides,
   };
 }

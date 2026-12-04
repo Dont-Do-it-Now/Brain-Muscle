@@ -29,6 +29,11 @@ export interface RegistryModelMetadata {
   sourceKind: RegistrySourceKind;
   lastCheckedAt?: string | null;
   confidence?: "official-lifecycle-only" | "host-catalog" | "unknown";
+  tier?: ModelTier;
+  supportedEfforts?: string[];
+  defaultEffort?: string | null;
+  availability?: "available" | "unavailable" | "unknown";
+  costUsageBasis?: "observed" | "catalog" | "unknown";
 }
 
 const REGISTRY_METADATA_MAX_AGE_MS = 24 * 60 * 60 * 1000;

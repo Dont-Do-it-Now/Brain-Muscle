@@ -6,11 +6,6 @@ import { isModelAllowed, getPolicy } from "./policy.js";
 import { detectModel, tierFromId, isKnown } from "./registry.js";
 import type { RegistryModelMetadata } from "./registry.js";
 
-function effortSupportedFromId(id: string): boolean {
-  const m = id.match(/-(\d+)(?:[.-]|$)/);
-  return m ? parseInt(m[1]) >= 5 : false;
-}
-
 export class ClaudeCodeAdapter implements Adapter {
   constructor(private readonly metadata: readonly RegistryModelMetadata[] = []) {}
 
@@ -29,10 +24,11 @@ export class ClaudeCodeAdapter implements Adapter {
   resolve(requested: string, mode: Mode): ResolvedModel | null {
     if (!isKnown(requested, this.metadata, "anthropic")) return null;
     if (!isModelAllowed(mode, requested)) return null;
+    const metadata = this.metadata.find((entry) => entry.modelId === requested && entry.provider === "anthropic");
     return {
       id: requested,
       source: "registry",
-      effortSupported: effortSupportedFromId(requested),
+      effortSupported: Array.isArray(metadata?.supportedEfforts) && metadata.supportedEfforts.length > 0,
     };
   }
 

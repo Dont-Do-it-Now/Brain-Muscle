@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // bm CLI — 모델 미경유 로컬 명령 처리 (07_LOCAL_CONTROL.md)
 import { newState, readState, writeState, listStates, touchState, BmState } from "./state.js";
+import type { BmSettings, ContextMode } from "./state.js";
 import { parseMode, getPolicy, POLICIES } from "./policy.js";
 import { fetchAvailableModels, fetchAntigravityModels, getActiveModels, readCodexModels, ModelInfo } from "./model-fetcher.js";
 import { detectModel } from "./registry.js";
@@ -41,7 +42,7 @@ function resolveWindowsCli(command: "claude" | "codex"): { path: string; viaShel
   return null;
 }
 
-function getInstance(): BmState {
+function getInstance(preferLatestForTui = false): BmState {
   const id = process.env[INSTANCE_ENV];
   if (id) {
     const s = readState(id);
@@ -52,6 +53,10 @@ function getInstance(): BmState {
   const all = listStates();
   if (all.length === 1) return all[0];
   if (all.length > 1) {
+    if (preferLatestForTui) {
+      const latest = [...all].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
+      if (latest) return latest;
+    }
     throw new Error("대상 세션이 여러 개입니다. BM_INSTANCE_ID로 대상 instance_id를 지정하세요.");
   }
   // 유효 상태가 없으면 새 상태 생성 (첫 실행)
@@ -64,6 +69,18 @@ function save(s: BmState): BmState {
   const updated = touchState(s);
   writeState(updated);
   return updated;
+}
+
+const DEFAULT_SETTINGS: BmSettings = {
+  contextMode: "auto",
+  handoffEnabled: true,
+  subagentAutoSelect: false,
+  effortAutoReduce: false,
+  explicitPromotion: false,
+};
+
+function settingsOf(state: BmState): BmSettings {
+  return { ...DEFAULT_SETTINGS, ...(state.settings ?? {}) };
 }
 
 function cmdResume(state: BmState, arg: string): void {
@@ -363,6 +380,16 @@ function cmdHandoff(state: BmState, args: string[]): void {
     "## 다음 작업",
     fields.next,
     "",
+    "## Handoff 패킷",
+    `- taskId: ${state.task_id ?? "unknown"}`,
+    `- 관련 파일: ${fields.files ?? "unknown"}`,
+    `- 완료 기준: ${fields.criteria ?? "unknown"}`,
+    `- 허용 도구: ${fields.tools ?? "unknown"}`,
+    `- 원문 참조: ${fields["original-ref"] ?? "unknown"}`,
+    `- 선택 모델: ${fields.model ?? state.model.requested ?? "unknown"}`,
+    `- 선택 effort: ${fields.effort ?? state.model.effort ?? "unknown"}`,
+    `- 예산: ${fields.budget ?? "unknown"}`,
+    "",
     "## 필수 제약",
     fields.constraints ?? "없음",
     "",
@@ -525,22 +552,26 @@ function runTui(state: BmState): void {
   if (!stdin.isTTY) { cmdStatus(state); return; }
 
   let current = state;
-  let tab: "mode" | "resume" | "review" = "mode";
+  const tabs = ["mode", "context", "handoff", "review"] as const;
+  let tabIndex = 0;
   let modeCursor = current.mode - 1;
-  let resumeCursor = current.resume.enabled ? 0 : 1;
+  let contextCursor = ["auto", "native-only", "lightweight", "disabled"].indexOf(settingsOf(current).contextMode);
+  let handoffCursor = 0;
 
   const render = (s: BmState) => {
+    const tab = tabs[tabIndex];
+    const settings = settingsOf(s);
     const ctx = s.context.used_percentage != null
       ? `${s.context.used_percentage}% (${s.context.used_tokens ?? "?"}/${s.context.window_tokens ?? "?"})`
       : "unknown";
     stdout.write("\x1Bc");
-    stdout.write(`Brain Muscle\n${"─".repeat(68)}\n`);
-    stdout.write(`  ←  ${tab === "mode" ? "[Mode]" : " Mode "}    ${tab === "resume" ? "[Resume]" : " Resume "}    ${tab === "review" ? "[Review]" : " Review "}  →\n`);
-    stdout.write(`${"─".repeat(60)}\n`);
+    stdout.write(`Brain Muscle\n${"─".repeat(72)}\n`);
+    stdout.write(`  ←  ${tabs.map((name) => tab === name ? `[${name[0].toUpperCase() + name.slice(1)}]` : ` ${name[0].toUpperCase() + name.slice(1)} `).join("    ")}  →\n`);
+    stdout.write(`${"─".repeat(72)}\n`);
 
     if (tab === "mode") {
       const focusedPolicy = getPolicy((modeCursor + 1) as 1 | 2 | 3 | 4 | 5);
-      stdout.write("  어떤 모델을 사용할 수 있는지 선택합니다.\n");
+      stdout.write("  개입 강도를 선택합니다. 메인 모델과 effort는 자동으로 바꾸지 않습니다.\n");
       stdout.write("  기본 추천은 3 - Balanced 입니다.\n\n");
       for (const [index, policy] of Object.values(POLICIES).entries()) {
         const checked = s.mode === policy.mode ? "x" : " ";
@@ -551,32 +582,57 @@ function runTui(state: BmState): void {
         stdout.write(`${focused ? "\x1b[7m" : ""}${line}${focused ? "\x1b[0m" : ""}\n`);
       }
       stdout.write(`\n  ┌─ ${focusedPolicy.label} ─────────────────────────────┐\n`);
-      stdout.write(`  │ 허용 모델 : ${focusedPolicy.allowedTiers.join(" / ")}\n`);
-      stdout.write(`  │ 기본 effort: ${focusedPolicy.claudeEffort}\n`);
-      stdout.write(`  │ 설명      : ${focusedPolicy.description}\n`);
+      stdout.write(`  │ 현재 모델 : ${s.model.actual ?? s.model.requested ?? "unknown"}\n`);
+      stdout.write(`  │ 현재 effort: ${s.model.effort ?? "unknown"}\n`);
+      stdout.write(`  │ 개입      : ${focusedPolicy.description}\n`);
       stdout.write("  └──────────────────────────────────────────────┘\n");
-    } else if (tab === "resume") {
-      stdout.write("  quota로 중단된 작업을 나중에 다시 시도할지 선택합니다.\n\n");
-      const resumeOptions = ["Resume 켜기  - quota reset 후 재개", "Resume 끄기  - 자동 재개 안 함"];
-      resumeOptions.forEach((label, index) => {
-        const focused = resumeCursor === index;
-        const checked = s.resume.enabled === (index === 0) ? "x" : " ";
-        const prefix = focused ? ">" : " ";
-        const line = `  ${prefix} [${checked}] ${label}`;
+    } else if (tab === "context") {
+      const options: Array<[ContextMode, string, string]> = [
+        ["auto", "Auto", "Native 우선, 필요할 때만 경량 경로 검토"],
+        ["native-only", "Native Only", "추가 AI 호출 없이 CPU 규칙만 사용"],
+        ["lightweight", "Lightweight Model", "의미 재구성을 허용하되 안전/이득 검사 유지"],
+        ["disabled", "Disabled", "입력 최적화를 사용하지 않음"],
+      ];
+      stdout.write("  사용자 입력을 어떻게 최적화할지 선택합니다.\n\n");
+      options.forEach(([value, label, description], index) => {
+        const focused = contextCursor === index;
+        const checked = settings.contextMode === value ? "x" : " ";
+        const line = `  ${focused ? ">" : " "} [${checked}] ${label}`;
         stdout.write(`${focused ? "\x1b[7m" : ""}${line}${focused ? "\x1b[0m" : ""}\n`);
+        stdout.write(`      ${description}\n`);
       });
-      stdout.write("\n  참고: Resume은 모델을 바꾸거나 메시지를 재작성하지 않습니다.\n");
+      stdout.write("\n  원문 교체가 불가능한 호스트에서는 원문을 유지합니다.\n");
+    } else if (tab === "handoff") {
+      const options = [
+        ["Handoff", settings.handoffEnabled, "고컨텍스트 작업의 handoff 초안 생성"],
+        ["하위 모델 자동 선택", settings.subagentAutoSelect, "검증된 catalog가 있을 때만 선택"],
+        ["effort 자동 감소", settings.effortAutoReduce, "지원 metadata가 있을 때만 하위 작업에 적용"],
+        ["명시적 승격 허용", settings.explicitPromotion, "사용자 허용 없이는 자동 승격하지 않음"],
+        ["Resume", s.resume.enabled, "quota reset 후 같은 작업 재개"],
+      ] as const;
+      stdout.write("  Handoff와 하위 작업 정책을 선택합니다.\n\n");
+      options.forEach(([label, enabled, description], index) => {
+        const focused = handoffCursor === index;
+        const line = `  ${focused ? ">" : " "} [${enabled ? "x" : " "}] ${label}`;
+        stdout.write(`${focused ? "\x1b[7m" : ""}${line}${focused ? "\x1b[0m" : ""}\n`);
+        stdout.write(`      ${description}\n`);
+      });
     } else {
       const policy = getPolicy(s.mode);
       stdout.write("  저장된 설정이 실제로 어떤 의미인지 확인합니다.\n\n");
-      stdout.write(`  mode       : ${policy.mode} - ${policy.label}\n`);
-      stdout.write(`  허용 모델  : ${policy.allowedTiers.join(" / ")}\n`);
-      stdout.write(`  기본 effort: ${policy.claudeEffort}\n`);
-      stdout.write("  fast       : 미지원 (자동 모델 전환 없음)\n");
-      stdout.write(`  resume     : ${s.resume.enabled ? "켜짐" : "꺼짐"}\n`);
+      stdout.write(`  개입 모드  : ${policy.mode} - ${policy.label}\n`);
+      stdout.write(`  현재 모델  : ${s.model.actual ?? s.model.requested ?? "unknown"}\n`);
+      stdout.write(`  현재 effort: ${s.model.effort ?? "unknown"}\n`);
+      stdout.write(`  Context    : ${settings.contextMode}\n`);
+      stdout.write(`  Handoff    : ${settings.handoffEnabled ? "켜짐" : "꺼짐"}\n`);
+      stdout.write(`  하위 자동선택: ${settings.subagentAutoSelect ? "켜짐" : "꺼짐"}\n`);
+      stdout.write(`  effort 자동감소: ${settings.effortAutoReduce ? "켜짐" : "꺼짐"}\n`);
+      stdout.write(`  명시적 승격: ${settings.explicitPromotion ? "허용" : "차단"}\n`);
+      stdout.write(`  Resume     : ${s.resume.enabled ? "켜짐" : "꺼짐"}\n`);
+      stdout.write("\n  local LLM 다운로드/추론은 지원하지 않습니다.\n");
     }
 
-    stdout.write(`\n${"─".repeat(68)}\n`);
+    stdout.write(`\n${"─".repeat(72)}\n`);
     stdout.write(`  status: ${s.status}    context: ${ctx}\n`);
     stdout.write(`  [↑/↓] 이동  [Enter/Space] 선택  [←/→/Tab] 탭  [q] 종료\n`);
   };
@@ -593,24 +649,27 @@ function runTui(state: BmState): void {
       process.exit(0);
     }
     if (key === "\x1b[D") {
-      tab = tab === "mode" ? "review" : tab === "resume" ? "mode" : "resume";
+      tabIndex = (tabIndex + tabs.length - 1) % tabs.length;
       render(current);
       return;
     }
     if (key === "\x1b[C" || key === "\t") {
-      tab = tab === "mode" ? "resume" : tab === "resume" ? "review" : "mode";
+      tabIndex = (tabIndex + 1) % tabs.length;
       render(current);
       return;
     }
+    const tab = tabs[tabIndex];
     if (key === "\x1b[A" || key === "k") {
       if (tab === "mode") modeCursor = Math.max(0, modeCursor - 1);
-      if (tab === "resume") resumeCursor = Math.max(0, resumeCursor - 1);
+      if (tab === "context") contextCursor = Math.max(0, contextCursor - 1);
+      if (tab === "handoff") handoffCursor = Math.max(0, handoffCursor - 1);
       render(current);
       return;
     }
     if (key === "\x1b[B" || key === "j") {
       if (tab === "mode") modeCursor = Math.min(4, modeCursor + 1);
-      if (tab === "resume") resumeCursor = Math.min(1, resumeCursor + 1);
+      if (tab === "context") contextCursor = Math.min(3, contextCursor + 1);
+      if (tab === "handoff") handoffCursor = Math.min(4, handoffCursor + 1);
       render(current);
       return;
     }
@@ -618,9 +677,16 @@ function runTui(state: BmState): void {
       if (tab === "mode") {
         const mode = (modeCursor + 1) as 1 | 2 | 3 | 4 | 5;
         current = save({ ...current, mode, mode_explicit: true });
-      } else if (tab === "resume") {
-        const enabled = resumeCursor === 0;
-        current = save({ ...current, resume: { ...current.resume, enabled } });
+      } else if (tab === "context") {
+        const contextMode = (["auto", "native-only", "lightweight", "disabled"] as ContextMode[])[contextCursor];
+        current = save({ ...current, settings: { ...settingsOf(current), contextMode } });
+      } else if (tab === "handoff") {
+        const settings = settingsOf(current);
+        if (handoffCursor === 0) current = save({ ...current, settings: { ...settings, handoffEnabled: !settings.handoffEnabled } });
+        if (handoffCursor === 1) current = save({ ...current, settings: { ...settings, subagentAutoSelect: !settings.subagentAutoSelect } });
+        if (handoffCursor === 2) current = save({ ...current, settings: { ...settings, effortAutoReduce: !settings.effortAutoReduce } });
+        if (handoffCursor === 3) current = save({ ...current, settings: { ...settings, explicitPromotion: !settings.explicitPromotion } });
+        if (handoffCursor === 4) current = save({ ...current, resume: { ...current.resume, enabled: !current.resume.enabled } });
       }
       render(current);
       return;
@@ -633,10 +699,8 @@ function runTui(state: BmState): void {
       render(current);
       return;
     }
-    if (key === "r" || key === " ") {
-      resumeCursor = current.resume.enabled ? 1 : 0;
-      const next = !current.resume.enabled;
-      current = save({ ...current, resume: { ...current.resume, enabled: next } });
+    if (key === "r") {
+      current = save({ ...current, resume: { ...current.resume, enabled: !current.resume.enabled } });
       render(current);
     }
   });
@@ -676,7 +740,7 @@ function main(): void {
 
   let state: BmState;
   try {
-    state = getInstance();
+    state = getInstance(cmd === undefined);
   } catch (e) {
     console.error("상태 읽기 실패:", (e as Error).message);
     process.exitCode = 1;

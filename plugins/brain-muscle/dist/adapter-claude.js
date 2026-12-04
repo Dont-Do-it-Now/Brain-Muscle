@@ -1,9 +1,5 @@
 import { isModelAllowed } from "./policy.js";
 import { detectModel, tierFromId, isKnown } from "./registry.js";
-function effortSupportedFromId(id) {
-    const m = id.match(/-(\d+)(?:[.-]|$)/);
-    return m ? parseInt(m[1]) >= 5 : false;
-}
 export class ClaudeCodeAdapter {
     metadata;
     constructor(metadata = []) {
@@ -25,10 +21,11 @@ export class ClaudeCodeAdapter {
             return null;
         if (!isModelAllowed(mode, requested))
             return null;
+        const metadata = this.metadata.find((entry) => entry.modelId === requested && entry.provider === "anthropic");
         return {
             id: requested,
             source: "registry",
-            effortSupported: effortSupportedFromId(requested),
+            effortSupported: Array.isArray(metadata?.supportedEfforts) && metadata.supportedEfforts.length > 0,
         };
     }
     async execute(_task, model, _effort) {

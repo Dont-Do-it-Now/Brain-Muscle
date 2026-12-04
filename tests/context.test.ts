@@ -1,5 +1,5 @@
 import { describe, it, expect } from "@jest/globals";
-import { optimize, foldRepeatLines, estimateTokens, buildSubagentContext, serializeLedger } from "../src/context.js";
+import { optimize, optimizeInput, assessSavings, foldRepeatLines, estimateTokens, buildSubagentContext, serializeLedger } from "../src/context.js";
 
 describe("estimateTokens", () => {
   it("4자 = 1토큰 추정", () => {
@@ -28,6 +28,9 @@ describe("optimize", () => {
     expect(r.skipped).toBe(true);
     expect(r.reason).toBe("입력 짧음");
     expect(r.text).toBe("hello world");
+    expect(r.action).toBe("passthrough");
+    expect(r.effectivePrompt).toBe("hello world");
+    expect(r.originalRef).toMatch(/^sha256:/);
   });
 
   it("반복 로그 압축", () => {
@@ -47,6 +50,32 @@ describe("optimize", () => {
     const r = optimize(longText);
     expect(typeof r.text).toBe("string");
     expect(r.text.length).toBeGreaterThan(0);
+  });
+
+  it("코드 블록은 원문 보존", () => {
+    const code = Array(250).fill("```\nconst value = 42;\n```").join("\n");
+    const r = optimize(code);
+    expect(r.action).toBe("passthrough");
+    expect(r.text).toBe(code);
+    expect(r.validation.protectedInput).toBe(true);
+  });
+
+  it("이미 전달된 입력은 절약으로 보고하지 않음", () => {
+    const r = optimizeInput("a ".repeat(300), { inputAlreadySubmitted: true });
+    expect(r.action).toBe("passthrough");
+    expect(r.reason).toBe("이미 호스트에 전달됨");
+    expect(r.validation.duplicateSubmission).toBe(false);
+  });
+
+  it("추가 overhead가 native 절감보다 크면 원문 유지", () => {
+    const r = optimizeInput(Array(250).fill("ERROR: timeout").join("\n"), {}, {}, { overheadTokens: 10_000 });
+    expect(r.action).toBe("passthrough");
+    expect(r.reason).toBe("추정 절감이 overhead 이하");
+  });
+
+  it("절약 판단은 추정 토큰과 overhead를 분리한다", () => {
+    expect(assessSavings(1000, 700, 100).netTokensSaved).toBe(200);
+    expect(assessSavings(1000, 950, 100).shouldOptimize).toBe(false);
   });
 });
 

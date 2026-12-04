@@ -19,7 +19,8 @@ function ensureDir(dir) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 function statePath(instanceId) {
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(instanceId)) {
+    const isNilUuid = instanceId === "00000000-0000-0000-0000-000000000000";
+    if (!isNilUuid && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(instanceId)) {
         throw new Error(`잘못된 instance_id 형식: ${instanceId}`);
     }
     return path.join(interopDir(), `${instanceId}.json`);
@@ -117,6 +118,13 @@ export function newState(overrides = {}) {
         model: { requested: null, actual: null, effort: null },
         context: { original_tokens: null, submitted_tokens: null, measurement: "unknown" },
         resume: { enabled: false, scope: "task", retry_at: null, owner: "brain-muscle" },
+        settings: {
+            contextMode: "auto",
+            handoffEnabled: true,
+            subagentAutoSelect: false,
+            effortAutoReduce: false,
+            explicitPromotion: false,
+        },
         ...overrides,
     };
 }

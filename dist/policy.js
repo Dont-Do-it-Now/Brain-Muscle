@@ -1,47 +1,40 @@
 // 모델 라우팅 정책 (03_ROUTING_POLICY.md)
 import { tierFromId } from "./registry.js";
-// 테스트/참조용 — policy 로직에서는 사용 안 함
-export const KNOWN_MODELS = {
-    haiku: "claude-haiku-5-5",
-    sonnet: "claude-sonnet-4-6",
-    opus: "claude-opus-5-5",
-    local: "local",
-};
 export const POLICIES = {
     1: {
         mode: 1,
-        label: "Ultra Low",
+        label: "Maximum Saving",
         allowedTiers: ["local", "haiku"],
         claudeEffort: "low",
-        description: "로컬/Haiku만 허용, 비용 최소",
+        description: "추가 개입과 호출을 가장 적극적으로 줄임",
     },
     2: {
         mode: 2,
-        label: "Low",
+        label: "Economy",
         allowedTiers: ["haiku", "sonnet"],
         claudeEffort: "low",
-        description: "Haiku/Sonnet 허용, Opus 금지",
+        description: "비용과 품질의 균형을 위해 개입을 줄임",
     },
     3: {
         mode: 3,
         label: "Balanced",
         allowedTiers: ["haiku", "sonnet", "opus"],
         claudeEffort: "medium",
-        description: "Haiku/Sonnet/Opus 허용 (기본값)",
+        description: "기본 개입 강도. 메인 모델과 effort를 임의로 바꾸지 않음",
     },
     4: {
         mode: 4,
-        label: "High",
+        label: "Quality",
         allowedTiers: ["sonnet", "opus"],
         claudeEffort: "high",
-        description: "Sonnet/Opus 허용",
+        description: "품질 우선. 복잡한 판단은 메인 모델에 유지",
     },
     5: {
         mode: 5,
-        label: "Ultra High",
+        label: "Maximum Quality",
         allowedTiers: ["sonnet", "opus"],
         claudeEffort: "high",
-        description: "Sonnet/Opus 상위 중심, 독립 검증",
+        description: "메인 모델 유지 우선. 자동 승격하지 않음",
     },
 };
 export function getPolicy(mode) {

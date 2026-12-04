@@ -1,6 +1,7 @@
 // 컨텍스트 최적화 (02_CONTEXT.md)
 // P0 판정: hook 입력 교체 불가 → 최초 입력 압축 경로 없음
 // 로컬/규칙 기반 우선. 클라우드 압축은 사용자 허용 시만.
+import crypto from "node:crypto";
 // 토큰 추정 (provider tokenizer 미사용 시 chars/4)
 export function estimateTokens(text) {
     return Math.ceil(text.length / 4);
@@ -32,6 +33,31 @@ export function foldRepeatLines(text, threshold = 3) {
 export function hasCodeBlock(text) {
     return /```[\s\S]*?```/.test(text) || /^\s{4,}/m.test(text);
 }
+function originalRef(text) {
+    return `sha256:${crypto.createHash("sha256").update(text, "utf8").digest("hex")}`;
+}
+function makeOptimizeResult(original, effectivePrompt, action, reason, protectedInput) {
+    const originalTokens = estimateTokens(original);
+    const submittedTokens = estimateTokens(effectivePrompt);
+    return {
+        text: effectivePrompt,
+        effectivePrompt,
+        action,
+        originalRef: originalRef(original),
+        reason,
+        estimatedTokens: submittedTokens,
+        validation: {
+            originalPreserved: effectivePrompt === original || effectivePrompt.length <= original.length,
+            protectedInput,
+            duplicateSubmission: false,
+            semanticEquivalence: action === "native" ? "rule-checked" : "not-claimed",
+        },
+        originalTokens,
+        submittedTokens,
+        measurement: "estimated",
+        skipped: action === "passthrough",
+    };
+}
 // 연속 공백 라인 압축 (2개 초과 → 2개)
 function collapseBlankLines(text) {
     return text.replace(/(\n\s*){3,}/g, "\n\n");
@@ -43,22 +69,50 @@ export function optimize(text, opts = {}) {
     const originalTokens = estimateTokens(text);
     // 짧은 입력 bypass (< 200 토큰)
     if (originalTokens < 200) {
-        return { text, originalTokens, submittedTokens: originalTokens, measurement: "estimated", skipped: true, reason: "입력 짧음" };
+        return makeOptimizeResult(text, text, "passthrough", "입력 짧음", hasCodeBlock(text));
+    }
+    // 코드·명령·인덴트 블록은 의미 손실 없는 native 축약을 적용하지 않는다.
+    if (hasCodeBlock(text)) {
+        return makeOptimizeResult(text, text, "passthrough", "보호 블록 포함", true);
     }
     // 코드 블록 포함 시 로그 접기만 적용, 구조 압축 금지
-    let result = collapseBlankLines(text);
-    result = foldRepeatLines(result);
-    const submittedTokens = estimateTokens(result);
+    let compressed = collapseBlankLines(text);
+    compressed = foldRepeatLines(compressed);
+    const submittedTokens = estimateTokens(compressed);
     const savingRatio = (originalTokens - submittedTokens) / originalTokens;
     // 절감 미달 시 원문 반환
     if (savingRatio < minSavingRatio) {
-        return { text, originalTokens, submittedTokens: originalTokens, measurement: "estimated", skipped: true, reason: "절감 미달" };
+        return makeOptimizeResult(text, text, "passthrough", "절감 미달", false);
     }
     // 검증: 압축 결과가 원문보다 길면 fail-open
-    if (result.length > text.length) {
-        return { text, originalTokens, submittedTokens: originalTokens, measurement: "estimated", skipped: true, reason: "fail-open: 압축 결과 더 큼" };
+    if (compressed.length > text.length) {
+        return makeOptimizeResult(text, text, "passthrough", "fail-open: 압축 결과 더 큼", false);
     }
-    return { text: result, originalTokens, submittedTokens, measurement: "estimated", skipped: false, reason: null };
+    return makeOptimizeResult(text, compressed, "native", null, false);
+}
+export function assessSavings(baselineTokens, optimizedTokens, overheadTokens = 0) {
+    const netTokensSaved = baselineTokens - optimizedTokens - Math.max(0, overheadTokens);
+    const shouldOptimize = netTokensSaved > 0;
+    return {
+        shouldOptimize,
+        baselineTokens,
+        optimizedTokens,
+        overheadTokens: Math.max(0, overheadTokens),
+        netTokensSaved,
+        measurement: "estimated",
+        reason: shouldOptimize ? "추정 절감이 overhead보다 큼" : "추정 절감이 없거나 overhead 이하",
+    };
+}
+/** 논리 인터페이스. 호스트가 입력 교체를 지원하지 않으면 원문을 유지한다. */
+export function optimizeInput(original, environment = {}, policy = {}, budget = {}) {
+    if (policy.contextMode === "disabled" || environment.inputAlreadySubmitted || environment.canReplaceInput === false) {
+        return makeOptimizeResult(original, original, "passthrough", environment.inputAlreadySubmitted ? "이미 호스트에 전달됨" : "입력 교체 경로 없음", false);
+    }
+    const optimized = optimize(original, { minSavingRatio: budget.minSavingRatio });
+    if (optimized.action === "native" && !assessSavings(optimized.originalTokens, optimized.submittedTokens, budget.overheadTokens).shouldOptimize) {
+        return makeOptimizeResult(original, original, "passthrough", "추정 절감이 overhead 이하", false);
+    }
+    return optimized;
 }
 export function serializeLedger(reqs) {
     return reqs.map((r) => `[${r.type.toUpperCase()}:${r.id}] ${r.content}`).join("\n");

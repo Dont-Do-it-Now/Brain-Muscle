@@ -294,7 +294,7 @@ function writeRunnerHookStatus(lockPath, lock, status, extra = {}) {
     };
     atomicWrite(target, JSON.stringify(payload, null, 2) + "\n");
 }
-function startRunner(cwd, handoff, sessionId, submittedPrompt, mode) {
+function startRunner(cwd, handoff, sessionId, submittedPrompt, mode, settings) {
     if (process.env.BM_RUNNER_CHILD === "1")
         return "active";
     const lockPath = runnerLockPath(cwd);
@@ -366,7 +366,11 @@ function startRunner(cwd, handoff, sessionId, submittedPrompt, mode) {
             cwd, detached: true, stdio: "ignore", windowsHide: true,
             env: { ...process.env, BM_RUNNER_PROVIDER: "claude", BM_RUNNER_CWD: cwd,
                 BM_RUNNER_HANDOFF: snapshot, BM_RUNNER_SNAPSHOT_SHA256: snapshotSha256, BM_RUNNER_NONCE: nonce, BM_RUNNER_LOCK: lockPath,
-                BM_RUNNER_SOURCE_SESSION: sessionId ?? "", BM_ROUTING_MODE: String(mode), BM_RUNNER_CHILD: "1" },
+                BM_RUNNER_SOURCE_SESSION: sessionId ?? "", BM_ROUTING_MODE: String(mode), BM_RUNNER_CHILD: "1",
+                BM_SUBAGENT_AUTO_SELECT: settings.subagentAutoSelect ? "1" : "0",
+                BM_EFFORT_AUTO_REDUCE: settings.effortAutoReduce ? "1" : "0",
+                BM_EXPLICIT_PROMOTION: settings.explicitPromotion ? "1" : "0",
+                BM_CONTEXT_MODE: settings.contextMode },
         });
         childStarted = true;
         child.once("error", (error) => {
@@ -528,23 +532,29 @@ async function main() {
     }
     const limit = threshold();
     if (usage?.percentage != null && usage.percentage >= limit && hookCwd) {
-        let handoff = null;
-        try {
-            handoff = writeAutoHandoff(usage, hookCwd, submittedPrompt);
-        }
-        catch { /* hook must fail-open */ }
-        const promptSafe = eventName === "UserPromptSubmit" && submittedPrompt.length > 0
-            && canForwardSubmittedPrompt(submittedPrompt) && handoffContainsPrompt(handoff, submittedPrompt);
-        // source_session_id는 관측 데이터의 출처일 뿐 정책 상태의 소유권 증거가 아니다.
-        // 새로 만든 기본 상태(mode=3)나 source만 일치하는 상태로 모델 옵션을 라우팅하지 않는다.
         const selectedState = !createdForHost && hostSession
             ? selected.filter((state) => state.session_id === hostSession && state.mode_explicit === true).length === 1
                 ? selected.find((state) => state.session_id === hostSession && state.mode_explicit === true) ?? null
                 : null
             : null;
+        const settings = {
+            handoffEnabled: selectedState?.settings?.handoffEnabled ?? true,
+            subagentAutoSelect: selectedState?.settings?.subagentAutoSelect ?? false,
+            effortAutoReduce: selectedState?.settings?.effortAutoReduce ?? false,
+            explicitPromotion: selectedState?.settings?.explicitPromotion ?? false,
+            contextMode: selectedState?.settings?.contextMode ?? "auto",
+        };
+        let handoff = null;
+        try {
+            if (settings.handoffEnabled)
+                handoff = writeAutoHandoff(usage, hookCwd, submittedPrompt);
+        }
+        catch { /* hook must fail-open */ }
+        const promptSafe = eventName === "UserPromptSubmit" && submittedPrompt.length > 0
+            && canForwardSubmittedPrompt(submittedPrompt) && handoffContainsPrompt(handoff, submittedPrompt);
         const runner = process.env.BM_RUNNER_CHILD === "1" ? "child-skipped"
             : process.env.BM_AUTO_RUNNER === "1" ? (handoff && eventName === "UserPromptSubmit" && promptSafe
-                && selectedState ? startRunner(hookCwd, handoff, inputSession, submittedPrompt, selectedState.mode) : "not-started")
+                && selectedState ? startRunner(hookCwd, handoff, inputSession, submittedPrompt, selectedState.mode, settings) : "not-started")
                 : "disabled";
         const runnerNonce = runner.startsWith("started:") ? runner.slice("started:".length) : null;
         const runnerLabel = runnerNonce ? "started" : runner;
