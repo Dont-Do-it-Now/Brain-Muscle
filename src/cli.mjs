@@ -16,7 +16,7 @@ import { activeTaskCount } from "./state.mjs";
 const [command = "help", ...args] = process.argv.slice(2);
 const root = projectRoot();
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-function help() { console.log("Brain & Muscle\n\n사용법: bm <setup|config|resume|status|route|doctor|handoff|compress|recover|run|tui> ..."); }
+function help() { console.log("Brain & Muscle\n\n사용법: bm <setup|config|resume|status|route|doctor|handoff|compress|recover|context|run|tui> ..."); }
 function parseConfigScope(input) {
   const rest = []; let scope = "project";
   for (let i = 0; i < input.length; i += 1) {
@@ -70,6 +70,29 @@ async function main() {
   }
   if (command === "compress") { const result = compressAndStore(readFileSync(0, "utf8"), root); process.stdout.write(result.output); if (result.changed) console.error(`\n[BM] 원문: ${result.reference}`); return; }
   if (command === "recover") { if (!args[0]) throw new Error("사용법: bm recover sha256:<hash>"); return process.stdout.write(recover(args[0], root)); }
+  if (command === "context") {
+    const { ContextStore } = await import("./context-store.mjs"); const store = new ContextStore(root);
+    try {
+      const action = args[0] || "stats";
+      if (action === "session") {
+        const sub = args[1];
+        if (sub === "start") return console.log(JSON.stringify({ session_id: store.createSession({ provider: value(args, "--provider") || process.env.BM_PROVIDER || "unknown", hostSessionId: value(args, "--host-session") }) }));
+        if (sub === "end" && args[2]) { store.endSession(args[2]); return console.log(`세션 종료됨: ${args[2]}`); }
+        if (sub === "checkpoint" && args[2]) { const seq = store.addCheckpoint(args[2], JSON.parse(readFileSync(0, "utf8").replace(/^\uFEFF/, ""))); return console.log(JSON.stringify({ session_id: args[2], seq })); }
+        throw new Error("사용법: bm context session start|end <id>|checkpoint <id>");
+      }
+      if (action === "index" && args[1]) { const result = store.index(args[1], readFileSync(0, "utf8"), { kind: value(args, "--kind") || "tool-output", label: value(args, "--label") || "stdin" }); return console.log(JSON.stringify(result)); }
+      if (action === "search" && args[1]) { const query = args.slice(1).filter((arg, index, list) => arg !== "--session" && (index === 0 || list[index - 1] !== "--session")).join(" "); return console.log(JSON.stringify(store.search(query, value(args, "--session")), null, 2)); }
+      if (action === "restore" && args[1]) { const [sourceId, ordinal] = args[1].split("#"); return process.stdout.write(store.restore(sourceId.split("/").at(-1), ordinal === undefined ? null : Number(ordinal))); }
+      if (action === "pin" && args[1]) { store.pinSession(args[1], true); return console.log(`세션 고정됨: ${args[1]}`); }
+      if (action === "unpin" && args[1]) { store.pinSession(args[1], false); return console.log(`세션 고정 해제됨: ${args[1]}`); }
+      if (action === "purge" && args[1]) { return console.log(JSON.stringify({ removed_sources: store.purge(args[1]) })); }
+      if (action === "gc") return console.log(JSON.stringify(store.gc(), null, 2));
+      if (action === "doctor") return console.log(JSON.stringify(store.doctor(), null, 2));
+      if (action === "stats") return console.log(JSON.stringify(store.stats(), null, 2));
+      throw new Error("사용법: bm context session|index|search|restore|pin|unpin|purge|gc|stats|doctor ...");
+    } finally { store.close(); }
+  }
   if (command === "tui") return runTui();
   if (command === "setup") return setup({ apply: args.includes("--apply"), remove: args.includes("--remove") });
   if (command === "run") {
@@ -86,4 +109,5 @@ async function main() {
   }
   throw new Error(`알 수 없는 명령: ${command}`);
 }
+function value(input, name) { const index = input.indexOf(name); return index >= 0 ? input[index + 1] : undefined; }
 main().catch((error) => { console.error(`bm: ${error.message}`); process.exitCode = 1; });

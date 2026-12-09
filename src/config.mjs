@@ -11,6 +11,17 @@ export const DEFAULT_CONFIG = {
   resume: { enabled: false, scope: "task", max_retries: 3 },
   guardrails: { max_attempts: 10, max_parallel: 3, max_runtime_minutes: 30 },
   context: { enabled: true, preserve_original: true, max_json_bytes: 1048576 },
+  contextOptimization: {
+    enabled: true,
+    userPrompt: { mode: "auto-if-replace-supported", engine: "native", strictPreservation: true, aiAssist: false },
+    toolOutput: { mode: "auto", preferExistingCaveman: true, sqliteRetrieval: true },
+    memory: { backend: "sqlite-fts5", sessionSnapshots: true, scope: "project" },
+    storage: {
+      maxDbMiB: 256, maxSourceMiB: 16, minFreeDiskMiB: 512,
+      retentionDays: 7, completedRetentionDays: 3, maxCheckpointsPerSession: 5,
+      statsRetentionDays: 30, activeSessionProtection: true, pinExempt: true,
+    },
+  },
 };
 
 export function projectRoot(start = process.cwd()) {

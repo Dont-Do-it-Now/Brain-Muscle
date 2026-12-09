@@ -136,6 +136,21 @@ bm recover sha256:<hash>
 
 Original bytes are stored in `.bm/recovery/` and verified with SHA-256. Code blocks, commands, errors, stack traces, and diff-like lines are preserved. If compression is not smaller, input passes through unchanged.
 
+### SQLite context pipeline
+
+Context sources and checkpoints are stored per project in `.bm/context/context.sqlite`. The feature uses FTS5 and performs incremental retention cleanup when a session starts or ends; active, resumable, handoff-pending, quota-waiting, and pinned sessions are protected.
+
+```sh
+bm context session start --provider codex
+some-command | bm context index SESSION_ID --kind tool-output --label build-log
+bm context search "error code" --session SESSION_ID
+bm context stats
+bm context gc
+bm context doctor
+```
+
+Actual provider prompt/tool-output replacement remains unverified and therefore uses the existing fail-open boundary.
+
 ## Handoff contracts
 
 Handoff is a local contract first. Check the target before preparing one:
