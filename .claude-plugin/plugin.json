@@ -1,6 +1,6 @@
 {
   "name": "brain-muscle",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Brain & Muscle local context and session controls",
   "hooks": {
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "node ${CLAUDE_PLUGIN_ROOT}/scripts/claude-session-hook.mjs session_start", "timeout": 5 }] }],
