@@ -30,6 +30,13 @@ bm setup --remove
 
 ## Claude Code
 
+Install the plugin through the repository marketplace:
+
+```sh
+claude plugin marketplace add Dont-Do-it-Now/Brain-Muscle
+claude plugin install brain-muscle@brain-muscle --scope user
+```
+
 Use Claude through the session wrapper so the package plugin is available for that run:
 
 ```sh

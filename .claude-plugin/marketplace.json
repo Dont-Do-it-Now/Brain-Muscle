@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "brain-muscle",
+  "description": "Brain & Muscle plugins for Codex CLI and Claude Code",
+  "owner": {
+    "name": "Dont-Do-it-Now"
+  },
+  "plugins": [
+    {
+      "name": "brain-muscle",
+      "description": "Local context handling and provider-aware session controls",
+      "source": "./",
+      "category": "productivity",
+      "homepage": "https://github.com/Dont-Do-it-Now/Brain-Muscle"
+    }
+  ]
+}
