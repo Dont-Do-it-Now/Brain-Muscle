@@ -5,7 +5,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "bin": { "bm": "src/cli.mjs" },
-  "scripts": { "build": "node scripts/build.mjs", "test": "node --test tests/*.test.mjs" },
+  "scripts": { "build": "node scripts/build.mjs", "test": "node scripts/run-tests.mjs" },
   "engines": { "node": ">=18" },
   "files": ["src", "scripts", "skills", ".codex", ".codex-plugin", ".claude-plugin", "plugins", "config.schema.json", "LICENSE", "NOTICE", "README.md"],
   "dependencies": { "better-sqlite3": "^11.10.0" }
