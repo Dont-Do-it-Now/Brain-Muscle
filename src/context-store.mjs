@@ -93,6 +93,7 @@ export class ContextStore {
   purge(sessionId) { const ids = this.db.prepare("SELECT id FROM sources WHERE session_id = ?").all(sessionId).map((row) => row.id); const tx = this.db.transaction(() => { for (const id of ids) { this.db.prepare("DELETE FROM chunks_fts WHERE source_id = ?").run(id); } this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId); }); tx(); this.maintenance(); return ids.length; }
   gc() {
     const storage = loadConfig(this.root).contextOptimization?.storage || {}; const cutoff = Date.now() - Number(storage.retentionDays || 7) * 86400000; const completedCutoff = Date.now() - Number(storage.completedRetentionDays || 3) * 86400000;
+    if (!this.maintenance()) return this.stats();
     const candidates = this.db.prepare("SELECT s.id, s.pinned, s.status, s.last_active_at FROM sessions s WHERE s.pinned = 0 AND s.status NOT IN ('ACTIVE', 'RESUMABLE', 'HANDOFF_PENDING', 'QUOTA_WAIT', 'PINNED') ORDER BY s.last_active_at ASC").all();
     for (const row of candidates) { const age = Date.parse(row.last_active_at); if ((row.status === "COMPLETED" && age < completedCutoff) || age < cutoff) this.purge(row.id); }
     const cap = Number(storage.maxDbMiB || 256) * 1024 * 1024;
@@ -104,7 +105,15 @@ export class ContextStore {
     }
     this.maintenance(); return this.stats();
   }
-  maintenance() { try { this.db.pragma("wal_checkpoint(TRUNCATE)"); this.db.pragma("incremental_vacuum(100)"); } catch {} }
+  maintenance() {
+    try {
+      const checkpoint = this.db.pragma("wal_checkpoint(TRUNCATE)");
+      const busy = Array.isArray(checkpoint) ? checkpoint[0]?.busy : checkpoint?.busy;
+      if (Number(busy) !== 0) return false;
+      this.db.pragma("incremental_vacuum(100)");
+      return true;
+    } catch { return false; }
+  }
   stats() { const dbSize = fileBytes(this.path) + fileBytes(`${this.path}-wal`) + fileBytes(`${this.path}-shm`); return { path: this.path, dbBytes: dbSize, sessions: this.db.prepare("SELECT COUNT(*) AS count FROM sessions").get().count, sources: this.db.prepare("SELECT COUNT(*) AS count FROM sources").get().count, chunks: this.db.prepare("SELECT COUNT(*) AS count FROM chunks").get().count }; }
   doctor() { const stats = this.stats(); return { ...stats, sqlite: this.db.prepare("SELECT sqlite_version() AS version").get().version, journalMode: this.db.pragma("journal_mode", { simple: true }), fts5: true }; }
 }
