@@ -46,7 +46,7 @@ test("WAL 정리만으로 DB가 한도 아래가 되면 기록을 삭제하지 �
     writeConfig({ contextOptimization: { storage: { maxDbMiB: 1 } } }, "project", root);
     const sessionId = store.createSession();
     store.index(sessionId, "source to retain");
-    store.db.prepare("UPDATE sessions SET status = 'COMPLETED', last_active_at = ? WHERE id = ?").run(new Date(0).toISOString(), sessionId);
+    store.db.prepare("UPDATE sessions SET status = 'COMPLETED', last_active_at = ? WHERE id = ?").run(new Date().toISOString(), sessionId);
     const originalStats = store.stats.bind(store);
     let statsCalls = 0;
     store.maintenance = () => true;
@@ -71,6 +71,7 @@ test("WAL 정리가 막히면 기록 삭제를 보류한다", () => {
     reader = new Database(store.path);
     reader.pragma("busy_timeout = 0");
     reader.exec("BEGIN; SELECT COUNT(*) FROM sources;");
+    store.db.pragma("busy_timeout = 0");
     store.db.prepare("UPDATE sessions SET last_active_at = ? WHERE id = ?").run(new Date(0).toISOString(), sessionId);
     store.gc();
     assert.equal(store.db.prepare("SELECT COUNT(*) AS count FROM sources").get().count, 1);
