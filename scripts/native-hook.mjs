@@ -13,6 +13,7 @@ if (raw.length > 2 * 1024 * 1024) process.exit(0);
 let event;
 try { event = JSON.parse(raw.toString("utf8") || "{}"); } catch { process.exit(0); }
 if (!event || typeof event !== "object" || Array.isArray(event)) process.exit(0);
+if (process.env.BM_INTERNAL_RUN_ID) process.exit(0);
 const input = event;
 const eventName = String(input.hook_event_name || input.event_name || input.event || fallbackEvent);
 const sessionId = String(input.session_id || input.sessionId || process.env.BM_SESSION_ID || "current").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
@@ -29,7 +30,35 @@ if (agent !== "claude" || eventName !== "PostToolUse") process.exit(0);
 const config = loadConfig(root);
 if (config.context?.enabled === false) process.exit(0);
 const output = input.tool_response ?? input.tool_output ?? input.output ?? input.result;
-if (typeof output !== "string") process.exit(0);
-const result = compressAndStore(output, root);
+function replaceText(value) {
+  if (typeof value !== "string") return { value, changed: false };
+  const result = compressAndStore(value, root);
+  return result.changed ? { value: `${result.output}\n\n[BM recovery: ${result.reference}]`, changed: true } : { value, changed: false };
+}
+function replaceOutput(value) {
+  if (typeof value === "string") return replaceText(value);
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((item) => {
+      if (!item || typeof item !== "object" || typeof item.text !== "string") return item;
+      const result = replaceText(item.text); changed ||= result.changed;
+      return result.changed ? { ...item, text: result.value } : item;
+    });
+    return { value: next, changed };
+  }
+  if (!value || typeof value !== "object") return { value, changed: false };
+  let changed = false;
+  const next = { ...value };
+  for (const key of ["stdout", "stderr"]) {
+    const result = replaceText(value[key]); changed ||= result.changed;
+    if (result.changed) next[key] = result.value;
+  }
+  if (Array.isArray(value.content)) {
+    const result = replaceOutput(value.content); changed ||= result.changed;
+    if (result.changed) next.content = result.value;
+  }
+  return { value: next, changed };
+}
+const result = replaceOutput(output);
 if (!result.changed) process.exit(0);
-process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: `${result.output}\n\n[BM recovery: ${result.reference}]` } }));
+process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: result.value } }));

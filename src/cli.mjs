@@ -6,12 +6,14 @@ import { dirname } from "node:path";
 import { loadConfig, projectDir, projectRoot, readScopedConfig, setKey, writeConfig } from "./config.mjs";
 import { compressAndStore, recover } from "./context.mjs";
 import { detectProviders } from "./providers.mjs";
+import { createAdapter, providerInvocation } from "./adapters.mjs";
 import { runTui } from "./tui.mjs";
 import { createHandoff } from "./handoff.mjs";
 import { setup } from "./setup.mjs";
 import { resolveRouting } from "./routing.mjs";
 import { beginTask, finishTask, newTaskId } from "./guardrails.mjs";
 import { activeTaskCount } from "./state.mjs";
+import { createOrchestration, executeOrchestration, getOrchestration, recoverOrchestrations, retryOrchestration, transitionOrchestration } from "./orchestrator.mjs";
 
 const [command = "help", ...args] = process.argv.slice(2);
 const root = projectRoot();
@@ -58,7 +60,7 @@ async function main() {
   if (command === "handoff") {
     if (args[0] === "check") {
       const target = args[args.indexOf("--to") + 1]; const provider = detectProviders().find((item) => item.id === target);
-      if (!provider) throw new Error("handoff 대상은 codex 또는 claude여야 합니다.");
+      if (!provider) throw new Error("handoff 대상은 codex, claude 또는 agy여야 합니다.");
       return console.log(JSON.stringify({ target: provider.id, installed: provider.installed, authenticated_hint: provider.authenticated, connected: provider.connected, runnable: provider.runnable, execution: "not_started" }, null, 2));
     }
     if (args[0] !== "create") throw new Error("사용법: bm handoff create --to codex|claude --goal \"목표\"");
@@ -94,6 +96,20 @@ async function main() {
     } finally { store.close(); }
   }
   if (command === "tui") return runTui();
+  if (command === "orchestrate") {
+    const action = args[0] || "status";
+    if (action === "create") {
+      const value = (name) => args[args.indexOf(name) + 1];
+      const run = createOrchestration({ goal: value("--goal"), brain: { provider: value("--brain") }, muscle: { provider: value("--muscle") } }, root);
+      return console.log(JSON.stringify(run, null, 2));
+    }
+    if (action === "status" && args[1]) return console.log(JSON.stringify(getOrchestration(args[1], root), null, 2));
+    if (action === "recover") return console.log(JSON.stringify(recoverOrchestrations(root), null, 2));
+    if (action === "transition" && args[1] && args[2]) return console.log(JSON.stringify(transitionOrchestration(args[1], args[2], {}, root), null, 2));
+    if (action === "retry" && args[1]) return console.log(JSON.stringify(retryOrchestration(args[1], root), null, 2));
+    if (action === "execute" && args[1]) return console.log(JSON.stringify(await executeOrchestration(args[1], { root }), null, 2));
+    throw new Error("사용법: bm orchestrate create --goal <목표> --brain codex --muscle claude | status <id> | recover | transition <id> <상태> | retry <id> | execute <id>");
+  }
   if (command === "setup") return setup({ apply: args.includes("--apply"), remove: args.includes("--remove") });
   if (command === "run") {
     const agent = args.shift(); if (!agent || !["codex", "claude"].includes(agent)) throw new Error("사용법: bm run codex|claude [인자...]");
@@ -101,7 +117,8 @@ async function main() {
     const limit = Math.max(1, Number(loadConfig(root).guardrails?.max_runtime_minutes || 30)) * 60 * 1000;
     return new Promise((resolve, reject) => {
       const providerArgs = agent === "claude" && !args.includes("--plugin-dir") ? ["--plugin-dir", packageRoot, ...args] : args;
-      const child = spawn(agent, providerArgs, { stdio: "inherit", env: { ...process.env, BM_PROJECT_DIR: projectDir(root), BM_PROVIDER: agent, BM_TASK_ID: taskId } });
+      const target = providerInvocation(agent);
+      const child = spawn(target.command, [...target.prefix, ...providerArgs], { stdio: "inherit", windowsHide: true, env: { ...process.env, BM_PROJECT_DIR: projectDir(root), BM_PROVIDER: agent, BM_TASK_ID: taskId } });
       const timer = setTimeout(() => child.kill(), limit);
       child.on("exit", (code, signal) => { clearTimeout(timer); finishTask(taskId, code === 0 ? "completed" : "failed", code, root); if (code === 0) resolve(); else reject(new Error(`${agent} 종료: ${code ?? signal}`)); });
       child.on("error", (error) => { clearTimeout(timer); finishTask(taskId, "failed", 1, root); reject(error); });

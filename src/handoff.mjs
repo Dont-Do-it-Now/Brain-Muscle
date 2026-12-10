@@ -3,7 +3,7 @@ import { writeState } from "./state.mjs";
 import { loadConfig, projectRoot } from "./config.mjs";
 
 export function createHandoff({ to, goal, files = [], constraints = [], acceptance = [] }, root = projectRoot()) {
-  if (!["codex", "claude"].includes(to)) throw new Error("handoff 대상은 codex 또는 claude여야 합니다.");
+  if (!["codex", "claude", "agy"].includes(to)) throw new Error("handoff 대상은 codex, claude 또는 agy여야 합니다.");
   if (!goal?.trim()) throw new Error("handoff 목표가 필요합니다.");
   const source = process.env.BM_PROVIDER || "unknown";
   if (source !== "unknown" && source !== to) {

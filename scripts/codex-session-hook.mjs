@@ -6,6 +6,7 @@ import { writeState } from "../src/state.mjs";
 const event = process.argv[2] || "unknown";
 let payload = {};
 try { payload = JSON.parse(readFileSync(0, "utf8")); } catch {}
+if (process.env.BM_INTERNAL_RUN_ID) process.exit(0);
 const sessionId = String(payload.session_id || payload.sessionId || process.env.BM_SESSION_ID || "current").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
 const metadata = {};
 for (const key of ["source", "model", "effort", "version", "surface"]) if (typeof payload?.[key] === "string") metadata[key] = payload[key];

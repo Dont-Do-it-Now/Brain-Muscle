@@ -8,6 +8,7 @@ package-lock.json
 .omc/
 docs/*.md
 docs/*.json
+!docs/p0-cli-probe-2026-12-10.md
 AGENTS.md
 PROGRESS.md
 capability-matrix.md

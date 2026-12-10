@@ -5,10 +5,18 @@ import { dirname, join, resolve } from "node:path";
 export const DEFAULT_CONFIG = {
   language: "auto",
   mode: 3,
+  orchestrator: {
+    mode: "single",
+    brain: { provider: null, model: null, effort: null },
+    muscle: { provider: null, model: null, effort: null },
+    review: { enabled: true, maxRounds: 2 },
+    fallback: { enabled: false, brain: [], muscle: [] },
+  },
   input_rewrite: false,
   providers: { codex: { enabled: true }, claude: { enabled: true } },
   handoff: { cross_provider: false, codex_to_claude: false, claude_to_codex: false },
   resume: { enabled: false, scope: "task", max_retries: 3 },
+  retry: { enabled: false, baseMs: 30000, maxMs: 3600000, jitterMs: 0 },
   guardrails: { max_attempts: 10, max_parallel: 3, max_runtime_minutes: 30 },
   context: { enabled: true, preserve_original: true, max_json_bytes: 1048576 },
   contextOptimization: {

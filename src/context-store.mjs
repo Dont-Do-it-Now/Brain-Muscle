@@ -33,6 +33,27 @@ CREATE TABLE IF NOT EXISTS operations (
   in_bytes INTEGER DEFAULT 0, out_bytes INTEGER DEFAULT 0, estimated_in_tokens INTEGER,
   estimated_out_tokens INTEGER, result TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY, goal TEXT NOT NULL, brain_json TEXT NOT NULL, muscle_json TEXT NOT NULL,
+  status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS run_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  from_status TEXT, to_status TEXT NOT NULL, details_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS usage_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, provider TEXT NOT NULL, account_group TEXT,
+  input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+  reasoning_tokens INTEGER, source TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quota_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, account_group TEXT,
+  status TEXT NOT NULL, reset_at TEXT, source TEXT, confidence TEXT, raw_json TEXT, checked_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS retry_jobs (
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  provider TEXT, role TEXT, due_at TEXT, attempts INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS sources_session_idx ON sources(session_id);
 CREATE INDEX IF NOT EXISTS sources_access_idx ON sources(last_accessed_at);
 `;
@@ -73,6 +94,33 @@ export class ContextStore {
     this.db.prepare("UPDATE sessions SET last_checkpoint_at = ?, last_active_at = ? WHERE id = ?").run(now(), now(), sessionId);
     return seq;
   }
+  createRun({ id, goal, brain, muscle, status = "QUEUED", attempt = 0 }) {
+    const timestamp = now();
+    this.db.prepare("INSERT OR REPLACE INTO runs (id, goal, brain_json, muscle_json, status, attempt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM runs WHERE id = ?), ?), ?)").run(id, goal, JSON.stringify(brain), JSON.stringify(muscle), status, attempt, id, timestamp, timestamp);
+    this.db.prepare("INSERT INTO run_events (run_id, from_status, to_status, details_json, created_at) VALUES (?, NULL, ?, ?, ?)").run(id, status, "{}", timestamp);
+    return id;
+  }
+  transitionRun(id, fromStatus, toStatus, details = {}) {
+    const timestamp = now();
+    const tx = this.db.transaction(() => {
+      const result = this.db.prepare("UPDATE runs SET status = ?, updated_at = ? WHERE id = ? AND status = ?").run(toStatus, timestamp, id, fromStatus);
+      if (result.changes !== 1) throw new Error("SQLite run 상태가 예상과 다릅니다.");
+      this.db.prepare("INSERT INTO run_events (run_id, from_status, to_status, details_json, created_at) VALUES (?, ?, ?, ?, ?)").run(id, fromStatus, toStatus, JSON.stringify(details), timestamp);
+    });
+    tx();
+  }
+  recordUsage({ runId = null, provider, accountGroup = null, inputTokens = null, outputTokens = null, cacheReadTokens = null, cacheWriteTokens = null, reasoningTokens = null, source = "provider" }) {
+    this.db.prepare("INSERT INTO usage_events (run_id, provider, account_group, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(runId, provider, accountGroup, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, source, now());
+  }
+  recordQuota({ provider, accountGroup = null, status, resetAt = null, source = null, confidence = "unknown", raw = null }) {
+    this.db.prepare("INSERT INTO quota_snapshots (provider, account_group, status, reset_at, source, confidence, raw_json, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(provider, accountGroup, status, resetAt, source, confidence, raw ? JSON.stringify(raw) : null, now());
+  }
+  scheduleRetry({ id = randomUUID(), runId, provider = null, role = null, dueAt = null, attempts = 0, status = "SCHEDULED" }) {
+    this.db.prepare("INSERT INTO retry_jobs (id, run_id, provider, role, due_at, attempts, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, runId, provider, role, dueAt, attempts, status, now());
+    return id;
+  }
+  updateRetry(id, status) { return this.db.prepare("UPDATE retry_jobs SET status = ? WHERE id = ? AND status = 'SCHEDULED'").run(status, id).changes === 1; }
+  setRetryStatus(id, status) { return this.db.prepare("UPDATE retry_jobs SET status = ? WHERE id = ?").run(status, id).changes === 1; }
   index(sessionId, text, { kind = "tool-output", label = "stdin", originalPath = null } = {}) {
     const config = loadConfig(this.root); const limit = Number(config.contextOptimization?.storage?.maxSourceMiB || 16) * 1024 * 1024;
     const size = bytes(text); if (size > limit) return { stored: false, reason: "source-too-large", maxBytes: limit };

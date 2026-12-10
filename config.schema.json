@@ -4,10 +4,21 @@
   "properties": {
     "language": { "enum": ["auto", "ko", "en"] },
     "mode": { "type": "integer", "minimum": 1, "maximum": 5 },
+    "orchestrator": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["single", "orchestrator", "auto"] },
+        "brain": { "$ref": "#/$defs/role" },
+        "muscle": { "$ref": "#/$defs/role" },
+        "review": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "maxRounds": { "type": "integer", "minimum": 0 } } },
+        "fallback": { "type": "object" }
+      }
+    },
     "input_rewrite": { "type": "boolean" },
     "providers": { "type": "object" },
     "handoff": { "type": "object" },
     "resume": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "scope": { "enum": ["task", "session"] }, "max_retries": { "type": "integer", "minimum": 0 } } },
+    "retry": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "baseMs": { "type": "integer", "minimum": 0 }, "maxMs": { "type": "integer", "minimum": 0 }, "jitterMs": { "type": "integer", "minimum": 0 } } },
     "guardrails": { "type": "object", "properties": { "max_attempts": { "type": "integer", "minimum": 1 }, "max_parallel": { "type": "integer", "minimum": 1 }, "max_runtime_minutes": { "type": "integer", "minimum": 1 } } },
     "context": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "preserve_original": { "type": "boolean" }, "max_json_bytes": { "type": "integer", "minimum": 1024 } } },
     "contextOptimization": {
@@ -28,5 +39,16 @@
       }
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "$defs": {
+    "role": {
+      "type": "object",
+      "properties": {
+        "provider": { "enum": ["codex", "claude", "agy", null] },
+        "model": { "type": ["string", "null"] },
+        "effort": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    }
+  }
 }
