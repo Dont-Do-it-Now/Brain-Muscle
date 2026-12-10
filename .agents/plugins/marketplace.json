@@ -5,7 +5,7 @@
       "name": "brain-muscle",
       "source": {
         "source": "local",
-        "path": "./plugins/brain-muscle"
+        "path": "./"
       },
       "policy": {
         "installation": "AVAILABLE",

@@ -1,6 +1,6 @@
 {
   "name": "@brain-muscle/cli",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Brain & Muscle CLI for recoverable context optimization and provider-aware agent control",
   "type": "module",
   "license": "Apache-2.0",
