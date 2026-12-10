@@ -1,0 +1,65 @@
+# Brain & Muscle 진행 상태
+
+## 현재 구현
+
+- `bm` npm 진입점과 Apache-2.0/NOTICE 고지 추가
+- 전역·프로젝트 설정 병합 및 원자적 JSON 저장
+- `.bm/` 프로젝트 데이터 경계와 `.bm/recovery/` 원문 저장
+- stdin 축약 및 SHA-256 무결성 복구
+- Codex/Claude 설치·인증 흔적·실행 가능 상태 분리 진단
+- `bm config`, `bm resume`, `bm doctor`, `bm compress`, `bm recover`, `bm run`, `bm tui`
+- TUI와 Skill/CLI가 동일한 JSON 설정 스키마 사용
+- Codex/Claude session hook 골격: 세션 상태만 기록하고 prompt 원문은 제거
+- 전역→프로젝트→공급자→세션→작업 설정 scope 및 우선순위
+- `bm setup` 미리보기와 명시적 `--apply` create-only Skill 설치
+- 원본 일치 파일에 한정한 명시적 Skill 제거
+- `bm run` 작업별 시도 횟수·실행 시간·동시 실행 guardrail
+- 세션 이벤트 provenance가 있을 때만 model/Effort를 표시하는 routing 결과
+- Codex/Claude plugin hook manifest와 create-only Skill setup
+- Claude `PostToolUse` recoverable output replacement 경계와 Codex record-only 경계
+- `bm run claude`의 명시적 self-plugin 연결(`--plugin-dir` 사용자 지정 시 보존)
+- handoff 계약의 파일·제약·완료 기준 및 교차 provider consent 정책
+- `bm handoff check`와 `bm resume status`의 보수적 실행 가능성 표시
+- Ubuntu/macOS/Windows package CI matrix 추가(원격 실행 전)
+- Context Pipeline SQLite/FTS5 저장소, 세션 체크포인트, Source Handle, Storage Governor CLI 추가
+- P0 실제 CLI probe: Codex 0.175.0, Claude Code 2.1.341, AGY 미설치. help 기반 capability 기록
+- P1 공통 provider adapter와 Windows PowerShell shim 대응, argv 기반 실행 경로 추가
+- P2 orchestrator 역할 설정/schema, P3 상태 머신·계획 검증·lease 추가
+- P4 기존 context.sqlite에 runs/run_events/usage_events/quota_snapshots/retry_jobs 확장
+- P5 quota exhausted에서만 fallback, reset 미확인 시 NEEDS_USER 정책 추가
+- P6 내부 runId hook 재귀 차단 및 `bm orchestrate create|status|transition|retry|execute` 추가
+- provider stream usage 구조화, review `maxRounds` 재작업, quota exhausted의 `WAITING_QUOTA` 전이 및 Codex resume argv 수정
+- P0 비밀 제거 재현 로그 `docs/p0-cli-probe-2026-12-10.md` 추가 및 capability matrix/스파이크 문서 링크 정리
+- quota retry job의 due/backoff 검증과 명시적 `bm orchestrate retry <id>` 재개 경로 추가
+- P7 프로세스 재시작 복구: 만료된 orchestration lease를 자동 재실행하지 않고 `NEEDS_USER`로 보수적 전환
+- P7 cancellation/timeout 및 provider 오류 분류·stream envelope 회귀 테스트 추가
+
+## 아직 미검증 또는 미지원
+
+- CI 원격 실행 전의 macOS/Linux package 통합
+- 실제 Claude Code/Codex hook 설치·신뢰·host 실행 및 output replacement 수용
+- 양방향 handoff, quota reset 이벤트, 살아 있는 세션 자동 재개
+- Caveman Go proxy/engine 바이너리와 서명된 배포 번들
+- TUI의 한글 폭·리사이즈 QA (PTY Tab/Enter/Esc 기본 탐색은 확인)
+- 실제 model/Effort 지정·Low 금지 모델 차단·provider handoff 실행
+- 실제 provider 유료 호출 기반 Planner/Executor/Reviewer smoke 및 실제 quota/reset 수치
+- 새 SQLite 의존성 설치와 Windows 런타임, FTS5 검색·GC·WAL 회수 통합 검증 전
+
+## 최종 로컬 검증
+
+- `npm run build`: 2026-12-10 통과
+- `npm test`: 2026-12-10 24/24 통과(실제 Codex/Claude help smoke, capability 필드, cancellation/timeout, provider stream, 한글 TUI 폭 포함)
+- `node src/cli.mjs status`: Codex/Claude 설치·인증 흔적, 연결/runnable unknown, AGY unsupported 확인
+- 로컬 `npm pack` tarball의 `npm exec --package ... -- bm --help`: 통과
+- 설치된 Codex 0.175.0/Claude Code 2.1.341 감지 및 `bm doctor/status/route`: 통과; 연결·실행 가능은 확인 필요로 표시
+- `claude plugin validate .`: manifest 통과(아이콘·author 경고만 존재)
+- Codex manifest의 path traversal 경로 제거 및 `.codex-plugin` skill discovery 경로 정리
+- `npm pack` tarball의 `npm exec` 실행 재확인
+- packed CLI의 `bm handoff check` 및 `bm resume status`: 통과
+- 공개 npm의 `@latest` 설치는 패키지를 publish하지 않았으므로 검증하지 않음
+
+## 최종 지원 구분
+
+실제 구현: `bm` 진입점, `.bm` 설정·상태·복구 저장소, scope 병합, context 축약/복구, Claude PostToolUse 응답 생성, Codex record-only hook, provider 진단/adapter, setup/제거, routing provenance, run guardrail, orchestrator 상태·SQLite 기록, mock 교차 실행, quota 정책, 재시작 복구·취소·timeout 경계.
+
+미지원 또는 host 검증 전: 실제 Claude/Codex hook 신뢰·수용, 사용자 prompt 교체, Codex tool-output 교체, 양방향 provider handoff 실행, quota reset 기반 자동 resume, 실제 모델/Effort 지정, Dashboard 계약, 완전한 TUI 키보드·리사이즈 QA.

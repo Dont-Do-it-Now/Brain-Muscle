@@ -63,7 +63,7 @@ bm setup --apply
 bm run codex
 ```
 
-Codex session hooks record local session state. Tool-output replacement is intentionally disabled until the host replacement contract is verified.
+Codex hooks use the current `SessionStart`/`SessionEnd`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop` schema and require review in `/hooks`. They record session and tool state; Codex `PostToolUse` currently does not support replacing the original tool result, so B&M remains record-only there.
 
 ## Configuration
 
@@ -74,6 +74,8 @@ defaults → global → project → provider → session → task
 ```
 
 Project data is stored in `.bm/`. Global settings use the operating system's user configuration directory. Writes are atomic.
+
+In an interactive terminal, `bm tui` supports Tab/arrow navigation, Enter to edit or cycle a value, `/` to search settings, and Esc to cancel. Non-TTY use keeps the prompt-based compatibility path.
 
 ### Read the effective configuration
 
@@ -172,11 +174,25 @@ bm handoff create --to claude \
 
 Contracts contain the goal, related files, constraints, and acceptance criteria. Cross-provider execution requires explicit consent and is not started automatically.
 
+## Orchestrator
+
+The orchestrator keeps the existing Single mode and adds an explicit Planner/Executor run:
+
+```sh
+bm orchestrate create --goal "작업 목표" --brain codex --muscle claude
+bm orchestrate status <run-id>
+bm orchestrate retry <run-id>   # reset 시각과 backoff 도래 후
+bm orchestrate execute <run-id>
+```
+
+Execution is provider-aware and uses the verified CLI flags available in the local probe. The planner is read-only, the executor uses the configured write policy, and review is optional. A quota retry job is scheduled only when the provider supplies a reset timestamp; `bm orchestrate retry` is explicit and checks the configured backoff. `agy` is detected as unsupported when its CLI is absent; it is never guessed or silently substituted. Model lists, quota/reset data, and host session acceptance remain `unknown` until the provider exposes authoritative evidence.
+
 ## Support boundaries
 
 Implemented locally:
 
 - `bm` CLI, `.bm/` state, atomic JSON configuration, TUI/Skill schema parity
+- explicit Orchestrator Planner/Executor cross-provider execution path (mock-verified; real provider call not claimed)
 - provider discovery and conservative state reporting
 - recoverable context compression and SHA-256 restoration
 - Claude `PostToolUse` response generation
@@ -185,10 +201,11 @@ Implemented locally:
 
 Not claimed as complete:
 
-- real provider session connection or model/Effort application
-- Codex tool-output replacement
-- cross-provider handoff execution
-- quota-reset automatic resume
+- real provider session connection, model/Effort application, or paid model-call smoke
+- Codex tool-output replacement (the current Codex hook contract supports feedback, not result replacement)
+- automatic reuse of an existing live session across providers (new Orchestrator sessions are separate)
+- automatic quota-reset resume; explicit reset timestamps may create a persisted retry job, but BM does not guarantee execution while the process is stopped
+- unverified provider fallback or silent account switching
 - public npm `@latest` installation
 - macOS/Linux runtime evidence until the CI matrix runs there
 
