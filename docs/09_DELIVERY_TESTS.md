@@ -10,3 +10,15 @@ P0 → P1 로컬 제어/상태/정책 → P2 실제 모델 실행 → P3 context
 - 실제 모델 호출 없이 Codex 0.175.0 `exec --help`와 Claude Code 2.1.341 `--help`를 Windows shim 경유로 실행했다. AGY는 미설치로 SKIPPED/unsupported다.
 - `claude plugin validate .`: 통과. 작성자/icon/network host 경고는 남아 있다.
 - 실제 모델 적용, quota/reset API, 살아 있는 세션 resume, Claude/Codex host hook 수용, TUI resize/한글 폭 acceptance는 미검증이다. PTY 기반 Tab/Enter/Esc 상호작용은 확인했다. 미검증 항목은 완료로 표시하지 않는다.
+
+## 2026-12-10 런타임 acceptance 추가 증거
+
+- Codex와 Claude 인증 상태를 확인하고 최소 실제 prompt를 실행했다. Codex는 usage와 thread id를 반환했고, Claude는 `claude-sonnet-5-5`와 `effort=low`가 적용된 stream/result를 반환했다.
+- Claude는 저장된 session id로 resume에 성공했다. Codex는 ephemeral 실행은 resume할 수 없음을 확인한 뒤 persistence를 켠 새 thread를 생성하고 동일 thread resume에 성공했다.
+- Codex plugin을 현재 checkout의 local marketplace로 갱신한 뒤 `.bm/state`에 실제 `PreToolUse`와 모델 metadata가 기록됐다. Claude SessionStart/SessionEnd dispatch와 Windows 경로 공백 오류 수정도 확인했다.
+- Claude `rate_limit_event`의 allowed 상태와 reset 시각을 parser 및 quota snapshot 경계로 보존한다. 실제 exhausted 상태는 발생하지 않았으므로 자동 quota resume 완료로 표시하지 않는다.
+- `resume.enabled=true`와 reset 과거 시각을 사용하는 회귀 테스트에서 살아 있는 orchestrator의 동일 run 자동 재개를 확인했다. 실제 provider exhausted 응답 기반 재개는 아직 관측하지 않았다.
+- 최종 `npm test`는 29/29 통과했고 `npm run build`도 통과했다.
+- `better-sqlite3` Windows 로드, SQLite WAL, FTS5 및 `bm context doctor/stats`를 실제 실행했다. `bm context measure`는 실제 provider tokenizer가 아닌 추정 토큰 절감으로 명시한다.
+- TUI는 PTY에서 한글 폭 렌더링, 저장, 종료를 확인했지만 열 크기 변경을 이 실행 환경에서 직접 주입하지 못해 resize acceptance는 미완료다.
+- Claude 실제 Bash 도구의 반복 출력이 `[BM] repeated line omitted`와 복구 SHA로 교체되어 다음 모델 입력에 전달되는 PostToolUse host acceptance를 확인했다.

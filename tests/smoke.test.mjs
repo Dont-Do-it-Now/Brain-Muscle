@@ -7,19 +7,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
-import { compressAndStore, recover } from "../src/context.mjs";
+import { compressAndStore, measureCompression, recover } from "../src/context.mjs";
 import { DEFAULT_CONFIG, writeConfig } from "../src/config.mjs";
 import { ContextStore } from "../src/context-store.mjs";
 import { buildRunArgs, classifyProviderError, eventsFromChild, parseProviderStreamLine, probeProvider, providerInvocation } from "../src/adapters.mjs";
 import { acquireLease, createOrchestration, executeOrchestration, getOrchestration, recoverOrchestrations, retryOrchestration, transitionOrchestration, validatePlan } from "../src/orchestrator.mjs";
 import { decideFallback, normalizeUsage, retryPlan } from "../src/quota.mjs";
 import { beginTask, finishTask } from "../src/guardrails.mjs";
-import { clipToWidth, displayWidth } from "../src/tui.mjs";
+import { clipToWidth, displayWidth, terminalWidth } from "../src/tui.mjs";
 
 test("TUI는 한글 표시 폭을 고려해 줄을 자른다", () => {
   assert.equal(displayWidth("한글a"), 5);
   assert.equal(clipToWidth("한글a", 4), "한…");
   assert.equal(clipToWidth("short", 10), "short");
+});
+
+test("TUI는 resize 시 유효하지 않은 열 수에도 최소 폭을 유지한다", () => {
+  assert.equal(terminalWidth(80), 79);
+  assert.equal(terminalWidth(10), 20);
+  assert.equal(terminalWidth(undefined), 79);
 });
 
 test("축약 원문은 SHA-256으로 복구된다", () => {
@@ -31,6 +37,15 @@ test("축약 원문은 SHA-256으로 복구된다", () => {
     assert.equal(result.changed, true);
     assert.equal(recover(result.reference, root), original);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("context 측정은 축약 전후 크기와 추정 토큰 절감을 분리해 반환한다", () => {
+  const line = "repeated output line ".repeat(20);
+  const result = measureCompression(`${line}\n${line}\n${line}\n${line}`);
+  assert.equal(result.changed, true);
+  assert.ok(result.originalBytes > result.compressedBytes);
+  assert.ok(result.originalEstimatedTokens > result.compressedEstimatedTokens);
+  assert.equal(result.savedBytes, result.originalBytes - result.compressedBytes);
 });
 
 test("설정 저장은 mode 범위를 지킨다", () => {
@@ -45,14 +60,14 @@ test("설정 저장은 mode 범위를 지킨다", () => {
 test("provider adapter는 확인된 실행 플래그만 argv로 만든다", () => {
   assert.deepEqual(buildRunArgs({ provider: "codex", prompt: "계획", model: "verified-model", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["exec", "--model", "verified-model", "-c", "model_reasoning_effort=high", "--cd", "C:/work", "--sandbox", "read-only", "계획"]);
   assert.deepEqual(buildRunArgs({ provider: "codex", prompt: "이어가기", model: "verified-model", effort: "high", sessionRef: "session-1" }), ["exec", "resume", "session-1", "--model", "verified-model", "-c", "model_reasoning_effort=high", "이어가기"]);
-  assert.deepEqual(buildRunArgs({ provider: "claude", prompt: "실행", model: "sonnet", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["--print", "--output-format", "stream-json", "--model", "sonnet", "--effort", "high", "--add-dir", "C:/work", "--permission-mode", "plan", "실행"]);
+  assert.deepEqual(buildRunArgs({ provider: "claude", prompt: "실행", model: "sonnet", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["--print", "--verbose", "--output-format", "stream-json", "--model", "sonnet", "--effort", "high", "--add-dir", "C:/work", "--permission-mode", "plan", "--", "실행"]);
   assert.throws(() => buildRunArgs({ provider: "agy", prompt: "x" }), /설치되어 있지 않아/);
 });
 
 test("설치되지 않은 AGY는 지원 완료로 표시하지 않는다", () => {
   const result = probeProvider("agy");
-  assert.equal(result.installed, false);
-  assert.ok(["unsupported", "unavailable"].includes(result.status));
+  if (result.installed) assert.equal(result.status, "installed");
+  else assert.ok(["unsupported", "unavailable"].includes(result.status));
 });
 
 test("provider capability는 모델별 effort와 permission mode의 불확실성을 보존한다", () => {
@@ -177,7 +192,7 @@ test("review maxRounds 재작업과 quota exhausted 대기를 상태 머신으�
     store.close();
     assert.throws(() => retryOrchestration(waiting.id, root), /아직 도래/);
 
-    writeConfig({ retry: { baseMs: 0, maxMs: 0, jitterMs: 0 } }, "project", root);
+    writeConfig({ retry: { baseMs: 0, maxMs: 0, jitterMs: 0, graceMs: 0 } }, "project", root);
     const ready = createOrchestration({ goal: "quota-ready", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
     const readyAdapter = { run: async function* () { yield { type: "started" }; yield { type: "failed", errorKind: "quota_exhausted", resetAt: new Date(Date.now() - 1000).toISOString() }; } };
     const readyResult = await executeOrchestration(ready.id, { root, adapters: { codex: readyAdapter, claude: adapters.claude } });
@@ -205,10 +220,38 @@ test("review maxRounds 재작업과 quota exhausted 대기를 상태 머신으�
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("resume.enabled면 살아 있는 orchestrator가 quota reset 후 자동 재개한다", async () => {
+  const root = mkdtempSync(join(tmpdir(), "bm-test-"));
+  const plan = JSON.stringify({ goal: "자동 재개", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] });
+  let planningAttempts = 0;
+  async function* events(text) { yield { type: "started" }; yield { type: "output", data: text }; yield { type: "completed" }; }
+  const adapters = {
+    codex: { run: async function* () { planningAttempts += 1; if (planningAttempts === 1) { yield { type: "started" }; yield { type: "failed", errorKind: "quota_exhausted", resetAt: new Date(Date.now() - 1).toISOString() }; } else yield* events(plan); } },
+    claude: { run: async function* () { yield* events("실행 완료"); } },
+  };
+  try {
+    writeConfig({ resume: { enabled: true }, retry: { baseMs: 0, maxMs: 0, jitterMs: 0, graceMs: 0 } }, "project", root);
+    const run = createOrchestration({ goal: "자동 재개", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
+    const result = await executeOrchestration(run.id, { root, adapters });
+    assert.equal(result.status, "COMPLETED");
+    assert.equal(planningAttempts, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("provider stream usage는 확인된 필드만 구조화한다", () => {
   const result = parseProviderStreamLine(JSON.stringify({ usage: { input_tokens: 4, output_tokens: 6, cache_read_input_tokens: 2 } }), "claude");
   assert.deepEqual(result.usage, { inputTokens: 4, outputTokens: 6, cacheReadTokens: 2, cacheWriteTokens: null, reasoningTokens: null, source: "claude" });
   assert.equal(parseProviderStreamLine("not-json", "claude").usage, null);
+});
+
+test("Claude stream usage의 캐시 입력 필드를 보존한다", () => {
+  const parsed = parseProviderStreamLine(JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4, output_tokens: 5 } } }), "claude");
+  assert.deepEqual(parsed.usage, { inputTokens: 2, outputTokens: 5, cacheReadTokens: 3, cacheWriteTokens: 4, reasoningTokens: null, source: "claude" });
+});
+
+test("Claude rate limit event의 상태와 reset 시각을 보존한다", () => {
+  const parsed = parseProviderStreamLine(JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: { five_hour: { utilization: 0.11, resetsAt: 1796889600, status: "allowed" } } } }), "claude");
+  assert.deepEqual(parsed.quota, { status: "allowed", resetAt: new Date(1796889600 * 1000).toISOString(), source: "claude-stream", confidence: "observed" });
 });
 
 test("provider child 출력은 종료 전에도 stream event로 전달된다", async () => {

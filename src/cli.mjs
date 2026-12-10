@@ -18,7 +18,39 @@ import { createOrchestration, executeOrchestration, getOrchestration, recoverOrc
 const [command = "help", ...args] = process.argv.slice(2);
 const root = projectRoot();
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-function help() { console.log("Brain & Muscle\n\n사용법: bm <setup|config|resume|status|route|doctor|handoff|compress|recover|context|run|tui> ..."); }
+function help(topic) {
+  const details = {
+    setup: "  setup                 호스트 설치 상태를 확인하고 Skill 설치 계획을 표시\n  setup --apply         누락된 Skill만 설치\n  setup --remove        B&M이 관리한 Skill 제거",
+    config: "  config get            현재 설정 출력\n  config set <키> <값>  설정 저장\n                        범위: --global | --project | --provider <id> | --session <id> | --task <id>",
+    resume: "  resume status         자동 재개 설정 확인\n  resume on|off         자동 재개 켜기/끄기",
+    status: "  status                프로젝트, 라우팅, provider 상태를 JSON으로 출력",
+    route: "  route                 현재 라우팅 결과를 JSON으로 출력",
+    doctor: "  doctor                provider 설치·인증·연결·실행 가능 상태 진단",
+    handoff: "  handoff check --to <provider>\n                        핸드오프 가능 상태 확인\n  handoff create --to <provider> --goal \"<목표>\"\n                        핸드오프 계약 생성",
+    compress: "  compress              stdin 내용을 축약하고 결과를 stdout으로 출력",
+    recover: "  recover sha256:<hash> 저장된 원문 복구",
+    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  context restore <id>  저장된 문맥 복구\n  context doctor        문맥 저장소 진단",
+    run: "  run codex [인자...]   Codex CLI 실행\n  run claude [인자...]  Claude CLI 실행",
+    tui: "  tui                   대화형 TUI 실행",
+    orchestrate: "  orchestrate create --goal <목표> --brain <provider> --muscle <provider>\n  orchestrate status|recover|retry|execute ...",
+  };
+  if (topic && details[topic]) return console.log(`Brain & Muscle\n\n사용법:\n${details[topic]}\n\n상세 도움말: bm help`);
+  console.log(`Brain & Muscle\n\n사용법: bm <명령> [옵션]\n\n명령:\n${Object.entries({
+    setup: "호스트 Skill 설치 준비",
+    config: "설정 조회·변경",
+    resume: "자동 재개 설정",
+    status: "전체 상태 JSON",
+    route: "라우팅 결과 JSON",
+    doctor: "환경 진단",
+    handoff: "provider 핸드오프 계약",
+    compress: "stdin 문맥 축약",
+    recover: "축약 전 원문 복구",
+    context: "문맥 저장·검색·측정",
+    run: "provider CLI 실행",
+    tui: "대화형 화면 실행",
+    orchestrate: "Brain/Muscle 작업 조정",
+  }).map(([name, description]) => `  ${name.padEnd(12)} ${description}`).join("\n")}\n\n예시:\n  bm status\n  bm context measure < input.txt\n  bm run codex \"작업 내용\"\n\n명령별 도움말: bm <명령> --help 또는 bm help <명령>`);
+}
 function parseConfigScope(input) {
   const rest = []; let scope = "project";
   for (let i = 0; i < input.length; i += 1) {
@@ -33,7 +65,8 @@ function parseConfigScope(input) {
   return { scope, args: rest };
 }
 async function main() {
-  if (command === "help" || command === "--help") return help();
+  if (command === "help" || command === "--help") return help(args[0] === "--help" || args[0] === "-h" ? undefined : args[0]);
+  if (args[0] === "--help" || args[0] === "-h") return help(command);
   if (command === "config") {
     const parsed = parseConfigScope(args); const scope = parsed.scope; const cleanArgs = parsed.args;
     const config = loadConfig(root); const action = cleanArgs[0] || "get";
@@ -45,7 +78,7 @@ async function main() {
     const config = loadConfig(root); const state = args[0] || "status";
     if (state === "on" || state === "off") { const project = readScopedConfig("project", root); project.resume = { ...(config.resume || {}), ...(project.resume || {}), enabled: state === "on" }; writeConfig(project, "project", root); }
     if (!["on", "off", "status"].includes(state)) throw new Error("사용법: bm resume on|off|status");
-    return console.log(JSON.stringify({ enabled: config.resume.enabled, scope: config.resume.scope, active_tasks: activeTaskCount(root), automatic_submission: false }, null, 2));
+    return console.log(JSON.stringify({ enabled: config.resume.enabled, scope: config.resume.scope, active_tasks: activeTaskCount(root), automatic_submission: config.resume.enabled }, null, 2));
   }
   if (command === "doctor") {
     const providers = detectProviders(); console.log(`프로젝트: ${root}\n데이터: ${projectDir(root)}`);
@@ -73,9 +106,14 @@ async function main() {
   if (command === "compress") { const result = compressAndStore(readFileSync(0, "utf8"), root); process.stdout.write(result.output); if (result.changed) console.error(`\n[BM] 원문: ${result.reference}`); return; }
   if (command === "recover") { if (!args[0]) throw new Error("사용법: bm recover sha256:<hash>"); return process.stdout.write(recover(args[0], root)); }
   if (command === "context") {
+    const action = args[0] || "stats";
+    if (action === "measure") {
+      const { measureCompression } = await import("./context.mjs");
+      const { output, ...measurement } = measureCompression(readFileSync(0, "utf8"));
+      return console.log(JSON.stringify(measurement, null, 2));
+    }
     const { ContextStore } = await import("./context-store.mjs"); const store = new ContextStore(root);
     try {
-      const action = args[0] || "stats";
       if (action === "session") {
         const sub = args[1];
         if (sub === "start") return console.log(JSON.stringify({ session_id: store.createSession({ provider: value(args, "--provider") || process.env.BM_PROVIDER || "unknown", hostSessionId: value(args, "--host-session") }) }));

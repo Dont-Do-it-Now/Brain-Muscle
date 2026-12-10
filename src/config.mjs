@@ -16,7 +16,7 @@ export const DEFAULT_CONFIG = {
   providers: { codex: { enabled: true }, claude: { enabled: true } },
   handoff: { cross_provider: false, codex_to_claude: false, claude_to_codex: false },
   resume: { enabled: false, scope: "task", max_retries: 3 },
-  retry: { enabled: false, baseMs: 30000, maxMs: 3600000, jitterMs: 0 },
+  retry: { enabled: false, baseMs: 30000, maxMs: 3600000, jitterMs: 0, graceMs: 60000 },
   guardrails: { max_attempts: 10, max_parallel: 3, max_runtime_minutes: 30 },
   context: { enabled: true, preserve_original: true, max_json_bytes: 1048576 },
   contextOptimization: {

@@ -18,7 +18,7 @@
     "providers": { "type": "object" },
     "handoff": { "type": "object" },
     "resume": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "scope": { "enum": ["task", "session"] }, "max_retries": { "type": "integer", "minimum": 0 } } },
-    "retry": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "baseMs": { "type": "integer", "minimum": 0 }, "maxMs": { "type": "integer", "minimum": 0 }, "jitterMs": { "type": "integer", "minimum": 0 } } },
+    "retry": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "baseMs": { "type": "integer", "minimum": 0 }, "maxMs": { "type": "integer", "minimum": 0 }, "jitterMs": { "type": "integer", "minimum": 0 }, "graceMs": { "type": "integer", "minimum": 0 } } },
     "guardrails": { "type": "object", "properties": { "max_attempts": { "type": "integer", "minimum": 1 }, "max_parallel": { "type": "integer", "minimum": 1 }, "max_runtime_minutes": { "type": "integer", "minimum": 1 } } },
     "context": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "preserve_original": { "type": "boolean" }, "max_json_bytes": { "type": "integer", "minimum": 1024 } } },
     "contextOptimization": {

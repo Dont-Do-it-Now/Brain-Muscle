@@ -16,13 +16,34 @@ export function shrink(input) {
   }
   return out.join("\n");
 }
-export function compressAndStore(input, root = projectRoot()) {
+function estimatedTokens(value) { return Math.ceil(Buffer.byteLength(value, "utf8") / 4); }
+export function measureCompression(input) {
   const output = shrink(input);
-  if (output.length >= input.length) return { output: input, changed: false };
+  const originalBytes = Buffer.byteLength(input, "utf8");
+  const compressedBytes = Buffer.byteLength(output, "utf8");
+  const originalEstimatedTokens = estimatedTokens(input);
+  const compressedEstimatedTokens = estimatedTokens(output);
+  return {
+    output,
+    changed: output.length < input.length,
+    originalBytes,
+    compressedBytes,
+    savedBytes: originalBytes - compressedBytes,
+    originalEstimatedTokens,
+    compressedEstimatedTokens,
+    savedEstimatedTokens: originalEstimatedTokens - compressedEstimatedTokens,
+    byteReduction: originalBytes ? (originalBytes - compressedBytes) / originalBytes : 0,
+    estimatedTokenReduction: originalEstimatedTokens ? (originalEstimatedTokens - compressedEstimatedTokens) / originalEstimatedTokens : 0,
+  };
+}
+export function compressAndStore(input, root = projectRoot()) {
+  const measurement = measureCompression(input);
+  const output = measurement.output;
+  if (!measurement.changed) return { output: input, changed: false, ...measurement, output: input };
   const hash = createHash("sha256").update(input).digest("hex");
   const dir = join(projectDir(root), "recovery"); mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, hash), input, { mode: 0o600 });
-  return { output, changed: true, reference: `sha256:${hash}` };
+  return { ...measurement, reference: `sha256:${hash}` };
 }
 export function recover(reference, root = projectRoot()) {
   const hash = reference.replace(/^sha256:/, "");

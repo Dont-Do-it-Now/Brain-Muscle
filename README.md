@@ -185,7 +185,7 @@ bm orchestrate retry <run-id>   # reset 시각과 backoff 도래 후
 bm orchestrate execute <run-id>
 ```
 
-Execution is provider-aware and uses the verified CLI flags available in the local probe. The planner is read-only, the executor uses the configured write policy, and review is optional. A quota retry job is scheduled only when the provider supplies a reset timestamp; `bm orchestrate retry` is explicit and checks the configured backoff. `agy` is detected as unsupported when its CLI is absent; it is never guessed or silently substituted. Model lists, quota/reset data, and host session acceptance remain `unknown` until the provider exposes authoritative evidence.
+Execution is provider-aware and uses the verified CLI flags available in the local probe. The planner is read-only, the executor uses the configured write policy, and review is optional. A quota retry job is scheduled only when the provider supplies a reset timestamp; with `resume.enabled=true`, a live orchestrator waits for reset plus the configured grace and resumes the same run, while `bm orchestrate retry` remains the explicit path when resume is off. `agy` is detected as unsupported when its CLI is absent; it is never guessed or silently substituted. Model lists and quota exhaustion remain unknown until the provider exposes authoritative evidence.
 
 ## Support boundaries
 
@@ -204,7 +204,7 @@ Not claimed as complete:
 - real provider session connection, model/Effort application, or paid model-call smoke
 - Codex tool-output replacement (the current Codex hook contract supports feedback, not result replacement)
 - automatic reuse of an existing live session across providers (new Orchestrator sessions are separate)
-- automatic quota-reset resume; explicit reset timestamps may create a persisted retry job, but BM does not guarantee execution while the process is stopped
+- automatic quota-reset resume while a live orchestrator is running; BM does not guarantee execution while the process is stopped or when reset is unknown
 - unverified provider fallback or silent account switching
 - public npm `@latest` installation
 - macOS/Linux runtime evidence until the CI matrix runs there

@@ -124,9 +124,13 @@ async function collectEvents(adapter, request, root, signal) {
   const events = [];
   for await (const event of adapter.run(request, signal)) events.push(event);
   const usage = events.filter((event) => event.type === "usage" && event.usage);
-  if (usage.length) {
+  const quota = events.filter((event) => event.type === "quota" && event.quota);
+  if (usage.length || quota.length) {
     const store = new ContextStore(root);
-    try { for (const event of usage) store.recordUsage({ runId: request.runId, provider: request.provider, ...event.usage }); } finally { store.close(); }
+    try {
+      for (const event of usage) store.recordUsage({ runId: request.runId, provider: request.provider, ...event.usage });
+      for (const event of quota) store.recordQuota({ provider: request.provider, status: event.quota.status, resetAt: event.quota.resetAt, source: event.quota.source, confidence: event.quota.confidence });
+    } finally { store.close(); }
   }
   return events;
 }
@@ -149,7 +153,7 @@ function markQuotaWaiting(id, provider, role, quotaInfo, root) {
   const candidates = run?.fallback?.enabled ? (run.fallback[role] || []) : [];
   const fallback = decideFallback({ role, quota: { status: "exhausted" }, candidates, installedProviders: detectProviders() });
   const config = loadConfig(root);
-  const retry = retryPlan({ resetAt: quotaInfo.resetAt, attempt: run?.attempt || 0, baseMs: Number(config.retry?.baseMs ?? 30000), maxMs: Number(config.retry?.maxMs ?? 3600000), jitterMs: Number(config.retry?.jitterMs ?? 0) });
+  const retry = retryPlan({ resetAt: quotaInfo.resetAt, attempt: run?.attempt || 0, baseMs: Number(config.retry?.baseMs ?? 30000), maxMs: Number(config.retry?.maxMs ?? 3600000), jitterMs: Number(config.retry?.jitterMs ?? 0), graceMs: Number(config.retry?.graceMs ?? 60000) });
   const store = new ContextStore(root);
   let retryJobId = null;
   try {
@@ -158,6 +162,20 @@ function markQuotaWaiting(id, provider, role, quotaInfo, root) {
     if (retry.status === "SCHEDULED") retryJobId = store.scheduleRetry({ runId: id, provider, role, dueAt: retry.dueAt, attempts: retry.attempt });
   } finally { store.close(); }
   return transitionOrchestration(id, "WAITING_QUOTA", { quota: { provider, status: "exhausted", source: "provider-error", resetAt: quotaInfo.resetAt }, fallback, retry: { ...retry, jobId: retryJobId } }, root);
+}
+async function autoResumeQuota(run, { root, adapters, signal, timeoutMs }) {
+  if (!run || run.status !== "WAITING_QUOTA" || run.retry?.status !== "SCHEDULED" || !loadConfig(root).resume?.enabled) return run;
+  const dueAt = Date.parse(run.retry.dueAt || "");
+  if (!Number.isFinite(dueAt)) return run;
+  const waitMs = Math.max(0, dueAt - Date.now());
+  if (signal?.aborted) return transitionOrchestration(run.id, "CANCELLED", { reason: "cancelled_while_waiting_quota" }, root);
+  if (waitMs > 0) await new Promise((resolve) => {
+    const timer = setTimeout(resolve, waitMs);
+    signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+  if (signal?.aborted) return transitionOrchestration(run.id, "CANCELLED", { reason: "cancelled_while_waiting_quota" }, root);
+  retryOrchestration(run.id, root);
+  return executeOrchestration(run.id, { root, adapters, signal, timeoutMs });
 }
 function finishRetry(run, status, root) {
   if (!run?.retry?.jobId) return;
@@ -192,7 +210,7 @@ export async function executeOrchestration(id, { root = projectRoot(), adapters 
     if (cancelled(planningEvents)) return transitionOrchestration(id, "CANCELLED", { reason: timeoutMs > 0 && controller.signal.aborted ? "timeout_or_abort" : "cancelled" }, root);
     if (planningEvents.at(-1)?.type !== "completed") {
       const quotaInfo = quotaFailure(planningEvents);
-      if (quotaInfo) return markQuotaWaiting(id, run.brain.provider, "brain", quotaInfo, root);
+      if (quotaInfo) return autoResumeQuota(markQuotaWaiting(id, run.brain.provider, "brain", quotaInfo, root), { root, adapters, signal, timeoutMs });
       const planningError = planningEvents.at(-1)?.errorKind;
       if (["auth_required", "permission_denied"].includes(planningError)) return userRequired(id, run.brain.provider, planningError, root);
       throw new Error("Planner 실행이 완료되지 않았습니다.");
@@ -207,7 +225,7 @@ export async function executeOrchestration(id, { root = projectRoot(), adapters 
       if (cancelled(executionEvents)) return transitionOrchestration(id, "CANCELLED", { reason: timeoutMs > 0 && controller.signal.aborted ? "timeout_or_abort" : "cancelled" }, root);
       if (executionEvents.at(-1)?.type !== "completed") {
         const quotaInfo = quotaFailure(executionEvents);
-        if (quotaInfo) return markQuotaWaiting(id, run.muscle.provider, "muscle", quotaInfo, root);
+        if (quotaInfo) return autoResumeQuota(markQuotaWaiting(id, run.muscle.provider, "muscle", quotaInfo, root), { root, adapters, signal, timeoutMs });
         const executionError = executionEvents.at(-1)?.errorKind;
         if (["auth_required", "permission_denied"].includes(executionError)) return userRequired(id, run.muscle.provider, executionError, root);
         throw new Error("Executor 실행이 완료되지 않았습니다.");
@@ -223,7 +241,7 @@ export async function executeOrchestration(id, { root = projectRoot(), adapters 
       if (cancelled(reviewEvents)) return transitionOrchestration(id, "CANCELLED", { reason: timeoutMs > 0 && controller.signal.aborted ? "timeout_or_abort" : "cancelled" }, root);
       if (reviewEvents.at(-1)?.type !== "completed") {
         const quotaInfo = quotaFailure(reviewEvents);
-        if (quotaInfo) return markQuotaWaiting(id, run.brain.provider, "brain", quotaInfo, root);
+        if (quotaInfo) return autoResumeQuota(markQuotaWaiting(id, run.brain.provider, "brain", quotaInfo, root), { root, adapters, signal, timeoutMs });
         const reviewError = reviewEvents.at(-1)?.errorKind;
         if (["auth_required", "permission_denied"].includes(reviewError)) return userRequired(id, run.brain.provider, reviewError, root);
         throw new Error("Reviewer 실행이 완료되지 않았습니다.");

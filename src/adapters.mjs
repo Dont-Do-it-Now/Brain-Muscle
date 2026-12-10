@@ -16,7 +16,7 @@ function invocation(command) {
   try {
     let path = "";
     for (const candidate of [`${command}.ps1`, `${command}.exe`, `${command}.cmd`, command]) {
-      try { path = execFileSync("where.exe", [candidate], { encoding: "utf8" }).trim().split(/\r?\n/)[0]; } catch {}
+      try { path = execFileSync("where.exe", [candidate], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim().split(/\r?\n/)[0]; } catch {}
       if (path) break;
     }
     if (!path) return { command, prefix: [] };
@@ -75,13 +75,13 @@ export function buildRunArgs(request) {
     args.push(prompt || "-");
     return args;
   }
-  const args = ["--print", "--output-format", "stream-json"];
+  const args = ["--print", "--verbose", "--output-format", "stream-json"];
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
   if (cwd) args.push("--add-dir", cwd);
   if (permissionPolicy) args.push("--permission-mode", permissionPolicy === "read-only" ? "plan" : permissionPolicy);
   if (sessionRef) args.push("--resume", sessionRef);
-  args.push(prompt);
+  args.push("--", prompt);
   return args;
 }
 
@@ -95,7 +95,7 @@ export function createAdapter(provider) {
     run(request, signal) {
       if (!probe.installed) throw new Error(`${provider} CLI가 설치되어 있지 않습니다.`);
       const target = invocation(providerDefinition(provider).command);
-      const child = spawn(target.command, [...target.prefix, ...buildRunArgs(request)], { cwd: request.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal, env: { ...process.env, BM_INTERNAL_RUN_ID: request.runId || process.env.BM_INTERNAL_RUN_ID || "" } });
+      const child = spawn(target.command, [...target.prefix, ...buildRunArgs({ ...request, provider })], { cwd: request.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal, env: { ...process.env, BM_INTERNAL_RUN_ID: request.runId || process.env.BM_INTERNAL_RUN_ID || "" } });
       return eventsFromChild(child, provider);
     },
     resume(request, signal) {
@@ -112,12 +112,19 @@ function parseUsage(value, provider) {
   const result = { inputTokens: number("input_tokens", "inputTokens", "prompt_tokens"), outputTokens: number("output_tokens", "outputTokens", "completion_tokens"), cacheReadTokens: number("cache_read_input_tokens", "cacheReadTokens", "cache_read_tokens"), cacheWriteTokens: number("cache_creation_input_tokens", "cacheWriteTokens", "cache_write_tokens"), reasoningTokens: number("reasoning_tokens", "reasoningTokens"), source: provider };
   return Object.values(result).some((item) => Number.isFinite(item)) ? result : null;
 }
+function parseQuota(value, provider) {
+  const info = value?.rate_limit_info;
+  if (!info || typeof info !== "object") return null;
+  const resetAt = Number(info.resetsAt || Object.values(info.unifiedWindows || {}).map((window) => window?.resetsAt).find((item) => Number.isFinite(Number(item))));
+  return { status: typeof info.status === "string" ? info.status : "unknown", resetAt: Number.isFinite(resetAt) ? new Date(resetAt * 1000).toISOString() : null, source: `${provider}-stream`, confidence: "observed" };
+}
 function parseLine(line, provider) {
   try {
     const value = JSON.parse(line);
     const usage = parseUsage(value, provider);
-    return { output: line, usage };
-  } catch { return { output: line, usage: null }; }
+    const quota = parseQuota(value, provider);
+    return { output: line, usage, quota };
+  } catch { return { output: line, usage: null, quota: null }; }
 }
 export function parseProviderStreamLine(line, provider) { return parseLine(line, provider); }
 export function classifyProviderError(text = "") {
@@ -146,6 +153,7 @@ export async function* eventsFromChild(child, provider) {
         const event = { type: "output", provider, stream: channel, data: `${line}\n` };
         output.push(event); push(event);
         if (parsed.usage) push({ type: "usage", provider, usage: parsed.usage });
+        if (parsed.quota) push({ type: "quota", provider, quota: parsed.quota });
       }
     } catch (error) {
       const event = { type: "output", provider, stream: channel, data: `${error.message || error}\n` };

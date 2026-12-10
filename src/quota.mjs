@@ -19,11 +19,11 @@ export function decideFallback({ role, quota, candidates = [], installedProvider
   return { action: "WAITING_QUOTA", role, reason: "no_verified_fallback" };
 }
 
-export function retryPlan({ resetAt = null, attempt = 0, baseMs = 30000, maxMs = 3600000, jitterMs = 0, now = Date.now() }) {
+export function retryPlan({ resetAt = null, attempt = 0, baseMs = 30000, maxMs = 3600000, jitterMs = 0, graceMs = 60000, now = Date.now() }) {
   if (!resetAt) return { status: "NEEDS_USER", dueAt: null, attempt };
   const reset = Date.parse(resetAt);
   if (!Number.isFinite(reset)) return { status: "NEEDS_USER", dueAt: null, attempt };
   const backoff = Math.min(maxMs, baseMs * (2 ** Math.max(0, attempt)));
-  const due = Math.max(reset, now + backoff + Math.max(0, jitterMs));
+  const due = Math.max(reset + Math.max(0, graceMs), now + backoff + Math.max(0, jitterMs));
   return { status: "SCHEDULED", dueAt: new Date(due).toISOString(), attempt: attempt + 1 };
 }

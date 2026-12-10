@@ -33,26 +33,32 @@
 - quota retry job의 due/backoff 검증과 명시적 `bm orchestrate retry <id>` 재개 경로 추가
 - P7 프로세스 재시작 복구: 만료된 orchestration lease를 자동 재실행하지 않고 `NEEDS_USER`로 보수적 전환
 - P7 cancellation/timeout 및 provider 오류 분류·stream envelope 회귀 테스트 추가
+- 실제 Codex/Claude 인증·모델 smoke, Claude usage/rate-limit reset envelope 보존, Codex/Claude session resume 확인
+- Windows 경로 공백을 포함한 Claude/Codex hook command 인용 수정 및 local Codex plugin 재설치 후 host dispatch 확인
+- Claude adapter의 `--verbose`/`--` prompt 경계 및 provider 주입 수정, `bm context measure`의 압축·추정 토큰 측정 추가
+- `resume.enabled`와 provider reset timestamp가 함께 있을 때 살아 있는 orchestrator가 grace 후 동일 run을 자동 재개하는 경로 추가
 
 ## 아직 미검증 또는 미지원
 
 - CI 원격 실행 전의 macOS/Linux package 통합
-- 실제 Claude Code/Codex hook 설치·신뢰·host 실행 및 output replacement 수용
-- 양방향 handoff, quota reset 이벤트, 살아 있는 세션 자동 재개
+- 실제 Claude/Codex SessionStart/SessionEnd/PreToolUse host dispatch 및 Claude 반복 도구 출력의 PostToolUse replacement 수용 확인
+- 양방향 handoff, 실제 provider quota exhausted 응답의 자동 재개 실사용 검증
 - Caveman Go proxy/engine 바이너리와 서명된 배포 번들
-- TUI의 한글 폭·리사이즈 QA (PTY Tab/Enter/Esc 기본 탐색은 확인)
-- 실제 model/Effort 지정·Low 금지 모델 차단·provider handoff 실행
-- 실제 provider 유료 호출 기반 Planner/Executor/Reviewer smoke 및 실제 quota/reset 수치
-- 새 SQLite 의존성 설치와 Windows 런타임, FTS5 검색·GC·WAL 회수 통합 검증 전
+- TUI의 한글 폭·기본 저장/종료는 PTY에서 확인했으나 실제 resize 이벤트 QA는 미완료
+- 실제 model 지정과 Claude low effort/Codex effort 인자 실행은 확인했으나 모델별 허용 범위와 Low 금지 정책은 미검증
+- 실제 provider 유료 호출 기반 Planner/Executor/Reviewer smoke 및 실제 quota exhausted/reset 수치
+- better-sqlite3 Windows 로드, WAL, FTS5, `bm context doctor/stats`는 확인했으나 실제 장기 GC/WAL 회수 시나리오는 추가 검증 필요
 
 ## 최종 로컬 검증
 
 - `npm run build`: 2026-12-10 통과
-- `npm test`: 2026-12-10 24/24 통과(실제 Codex/Claude help smoke, capability 필드, cancellation/timeout, provider stream, 한글 TUI 폭 포함)
+- `npm test`: 2026-12-10 29/29 통과(실제 Codex/Claude help smoke, provider usage/rate-limit parser, quota auto-resume, cancellation/timeout, provider stream, context measure, 한글 TUI 폭·resize 폭 경계 포함)
 - `node src/cli.mjs status`: Codex/Claude 설치·인증 흔적, 연결/runnable unknown, AGY unsupported 확인
 - 로컬 `npm pack` tarball의 `npm exec --package ... -- bm --help`: 통과
 - 설치된 Codex 0.175.0/Claude Code 2.1.341 감지 및 `bm doctor/status/route`: 통과; 연결·실행 가능은 확인 필요로 표시
 - `claude plugin validate .`: manifest 통과(아이콘·author 경고만 존재)
+- 실제 Codex persisted session 생성→resume 및 Claude session resume 통과; Codex hook state에 실제 PreToolUse/model metadata 기록
+- 실제 Claude stream에서 usage와 `rate_limit_event` reset 시각 관측; quota exhausted 자동 resume은 provider 소진 이벤트 미발생으로 미검증
 - Codex manifest의 path traversal 경로 제거 및 `.codex-plugin` skill discovery 경로 정리
 - `npm pack` tarball의 `npm exec` 실행 재확인
 - packed CLI의 `bm handoff check` 및 `bm resume status`: 통과
@@ -62,4 +68,4 @@
 
 실제 구현: `bm` 진입점, `.bm` 설정·상태·복구 저장소, scope 병합, context 축약/복구, Claude PostToolUse 응답 생성, Codex record-only hook, provider 진단/adapter, setup/제거, routing provenance, run guardrail, orchestrator 상태·SQLite 기록, mock 교차 실행, quota 정책, 재시작 복구·취소·timeout 경계.
 
-미지원 또는 host 검증 전: 실제 Claude/Codex hook 신뢰·수용, 사용자 prompt 교체, Codex tool-output 교체, 양방향 provider handoff 실행, quota reset 기반 자동 resume, 실제 모델/Effort 지정, Dashboard 계약, 완전한 TUI 키보드·리사이즈 QA.
+미지원 또는 host 검증 전: 사용자 prompt 교체, Codex tool-output 교체, 양방향 provider handoff 실행, 실제 provider quota exhausted 응답, Dashboard 계약, 완전한 TUI 키보드·리사이즈 QA.
