@@ -28,7 +28,7 @@ P0 재현 기록은 [`docs/p0-cli-probe-2026-12-10.md`](docs/p0-cli-probe-2026-1
 
 | 가속 경계 | Codex | Claude Code | AGY |
 |---|---|---|---|
-| MCP 설정 | root `.mcp.json`, `${PLUGIN_ROOT}` | root `.claude.mcp.json`, `${CLAUDE_PLUGIN_ROOT}` | root `mcp_config.json`, `${PLUGIN_ROOT}` |
+| MCP 설정 | root `.codex.mcp.json`, `${PLUGIN_ROOT}` | root `.claude.mcp.json`, `${CLAUDE_PLUGIN_ROOT}` | root `mcp_config.json`, `${PLUGIN_ROOT}` |
 | SessionStart snapshot | 기존 Codex hook + snapshot 출력 | 기존 Claude hook + snapshot 출력 | root `hooks.json` + snapshot script |
 | 현재 소스 상태 | adapter 선언 | adapter 선언 | plugin 선언 |
 | 실제 host 수용 | 미검증 | 미검증 | 미검증 |

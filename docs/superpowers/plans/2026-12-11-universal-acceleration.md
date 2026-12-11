@@ -97,7 +97,7 @@
 
 **Files:**
 - Modify: `.codex-plugin/plugin.json`
-- Create: `.mcp.json`
+- Create: `.codex.mcp.json`
 - Modify: `.claude-plugin/plugin.json`
 - Create: `.claude.mcp.json`
 - Create: `plugin.json`

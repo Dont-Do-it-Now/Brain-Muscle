@@ -63,8 +63,9 @@ if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(proce
   const server = createMcpServer({ cwd: workspace, provider: process.env.BM_PROVIDER || "unknown", onMetric: (event) => metricsStore.recordAcceleration(event) });
   const input = createInterface({ input: process.stdin });
   for await (const line of input) {
-    if (!line.trim()) continue;
-    try { const response = await server.handle(JSON.parse(line)); if (response) process.stdout.write(`${JSON.stringify(response)}\n`); }
+    const normalizedLine = line.replace(/^\uFEFF/, "");
+    if (!normalizedLine.trim()) continue;
+    try { const response = await server.handle(JSON.parse(normalizedLine)); if (response) process.stdout.write(`${JSON.stringify(response)}\n`); }
     catch (error) { process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: error.message } })}\n`); }
   }
   metricsStore.close();

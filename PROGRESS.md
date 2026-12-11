@@ -44,7 +44,7 @@
 - 정적 review에서 발견된 MCP cwd 탈출, JSON secret redaction, UTF-8 상한, best-effort 편집, metrics 미기록 문제를 수정
 - 후속 정적 점검에서 BOM 보존과 acceleration nested request validation을 보완
 - read-only git 질의가 빈 workspace에서도 동작하도록 batch search 경계를 보완
-- Codex/Claude plugin root 변수 차이로 인한 MCP 경로 충돌을 host별 설정으로 분리
+- Codex/Claude plugin root 변수 차이와 Claude root MCP 자동 발견 중복을 host별 설정으로 분리
 - 가속 capability·추천 routing·SQLite metrics·`bm acceleration status` 추가
 
 ## 아직 미검증 또는 미지원
