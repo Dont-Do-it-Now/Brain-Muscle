@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
+import { providerAccelerationCapability } from "./acceleration-contract.mjs";
 
 const PROVIDERS = {
   codex: { command: "codex", versionArgs: ["--version"], helpArgs: ["exec", "--help"], supports: { nonInteractive: true, modelSelection: true, effort: "unknown", supportedEffortsByModel: "unknown", permissionModes: "unknown", structuredOutput: true, resume: true, usage: "unknown", quota: "unknown", cancellation: true, readOnlySandbox: true } },
@@ -40,7 +41,7 @@ export function providerInvocation(id) {
 export function probeProvider(id) {
   const definition = PROVIDERS[id];
   if (!definition) return { id, installed: false, status: "unsupported", reason: "unknown_provider" };
-  if (!commandExists(definition.command)) return { id, installed: false, status: id === "agy" ? "unsupported" : "unavailable", version: null, capabilities: definition.supports };
+  if (!commandExists(definition.command)) return { id, installed: false, status: id === "agy" ? "unsupported" : "unavailable", version: null, capabilities: definition.supports, acceleration: providerAccelerationCapability(id, { status: id === "agy" ? "unsupported" : "unknown", evidence: ["provider_command_not_found"] }) };
   const version = commandText(definition.command, definition.versionArgs).trim().split(/\r?\n/)[0] || null;
   const help = commandText(definition.command, definition.helpArgs);
   const capabilities = { ...definition.supports };
@@ -59,7 +60,7 @@ export function probeProvider(id) {
     capabilities.resume = has(help, /--resume/);
     capabilities.structuredOutput = has(help, /--output-format\s+<format>/i);
   }
-  return { id, installed: true, status: "installed", version, capabilities, evidence: { versionArgs: definition.versionArgs, helpArgs: definition.helpArgs } };
+  return { id, installed: true, status: "installed", version, capabilities, evidence: { versionArgs: definition.versionArgs, helpArgs: definition.helpArgs }, acceleration: providerAccelerationCapability(id, { version, evidence: ["provider_command_found", "brain_muscle_mcp_adapter_declared"], status: "adapter" }) };
 }
 
 export function buildRunArgs(request) {

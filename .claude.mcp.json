@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "brain-muscle-acceleration": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/acceleration-mcp.mjs"]
+    }
+  }
+}

@@ -37,6 +37,15 @@
 - Windows 경로 공백을 포함한 Claude/Codex hook command 인용 수정 및 local Codex plugin 재설치 후 host dispatch 확인
 - Claude adapter의 `--verbose`/`--` prompt 경계 및 provider 주입 수정, `bm context measure`의 압축·추정 토큰 측정 추가
 - `resume.enabled`와 provider reset timestamp가 함께 있을 때 살아 있는 orchestrator가 grace 후 동일 run을 자동 재개하는 경로 추가
+- `agy-fast` 기반 공통 가속 설계와 provider adapter plan 추가
+- 공통 acceleration contract 및 workspace 경계 Core 추가: batch search, outline, slices, staged edits, argv 기반 checks
+- Codex/Claude/AGY stdio MCP manifest와 SessionStart snapshot 경계 추가
+- Codex/Claude MCP 설정을 plugin root `.mcp.json`으로 정리하고 AGY root plugin 경로로 교정
+- 정적 review에서 발견된 MCP cwd 탈출, JSON secret redaction, UTF-8 상한, best-effort 편집, metrics 미기록 문제를 수정
+- 후속 정적 점검에서 BOM 보존과 acceleration nested request validation을 보완
+- read-only git 질의가 빈 workspace에서도 동작하도록 batch search 경계를 보완
+- Codex/Claude plugin root 변수 차이로 인한 MCP 경로 충돌을 host별 설정으로 분리
+- 가속 capability·추천 routing·SQLite metrics·`bm acceleration status` 추가
 
 ## 아직 미검증 또는 미지원
 
@@ -48,6 +57,7 @@
 - 실제 model 지정과 Claude low effort/Codex effort 인자 실행은 확인했으나 모델별 허용 범위와 Low 금지 정책은 미검증
 - 실제 provider 유료 호출 기반 Planner/Executor/Reviewer smoke 및 실제 quota exhausted/reset 수치
 - better-sqlite3 Windows 로드, WAL, FTS5, `bm context doctor/stats`는 확인했으나 실제 장기 GC/WAL 회수 시나리오는 추가 검증 필요
+- 새 acceleration Core/MCP의 문법·단위·host acceptance는 아직 검증 명령을 실행하지 않아 미검증
 
 ## 최종 로컬 검증
 
@@ -67,5 +77,7 @@
 ## 최종 지원 구분
 
 실제 구현: `bm` 진입점, `.bm` 설정·상태·복구 저장소, scope 병합, context 축약/복구, Claude PostToolUse 응답 생성, Codex record-only hook, provider 진단/adapter, setup/제거, routing provenance, run guardrail, orchestrator 상태·SQLite 기록, mock 교차 실행, quota 정책, 재시작 복구·취소·timeout 경계.
+
+가속 계층 구현: 공통 MCP tool contract, bounded workspace search/read, staged edit/check core, SessionStart snapshot, Codex/Claude/AGY manifest/config, capability·routing·metrics 연결. Host가 실제 도구를 노출·선택·수용했다는 proof는 아직 없다.
 
 미지원 또는 host 검증 전: 사용자 prompt 교체, Codex tool-output 교체, 양방향 provider handoff 실행, 실제 provider quota exhausted 응답, Dashboard 계약, 완전한 TUI 키보드·리사이즈 QA.

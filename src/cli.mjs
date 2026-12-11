@@ -25,6 +25,7 @@ function help(topic) {
     resume: "  resume status         자동 재개 설정 확인\n  resume on|off         자동 재개 켜기/끄기",
     status: "  status                프로젝트, 라우팅, provider 상태를 JSON으로 출력",
     route: "  route                 현재 라우팅 결과를 JSON으로 출력",
+    acceleration: "  acceleration status   provider 가속 capability와 관측 metrics 출력",
     doctor: "  doctor                provider 설치·인증·연결·실행 가능 상태 진단",
     handoff: "  handoff check --to <provider>\n                        핸드오프 가능 상태 확인\n  handoff create --to <provider> --goal \"<목표>\"\n                        핸드오프 계약 생성",
     compress: "  compress              stdin 내용을 축약하고 결과를 stdout으로 출력",
@@ -41,6 +42,7 @@ function help(topic) {
     resume: "자동 재개 설정",
     status: "전체 상태 JSON",
     route: "라우팅 결과 JSON",
+    acceleration: "가속 capability·metrics",
     doctor: "환경 진단",
     handoff: "provider 핸드오프 계약",
     compress: "stdin 문맥 축약",
@@ -90,6 +92,14 @@ async function main() {
     return console.log(JSON.stringify({ project: root, data: projectDir(root), routing: resolveRouting(root), resume: config.resume, providers }, null, 2));
   }
   if (command === "route") return console.log(JSON.stringify(resolveRouting(root), null, 2));
+  if (command === "acceleration") {
+    if ((args[0] || "status") !== "status") throw new Error("사용법: bm acceleration status");
+    const { ContextStore } = await import("./context-store.mjs"); const store = new ContextStore(root);
+    try {
+      const probes = ["codex", "claude", "agy"].map((id) => createAdapter(id));
+      return console.log(JSON.stringify({ providers: await Promise.all(probes.map(async (adapter) => ({ provider: adapter.provider, probe: await adapter.probe() }))), metrics: store.accelerationStats() }, null, 2));
+    } finally { store.close(); }
+  }
   if (command === "handoff") {
     if (args[0] === "check") {
       const target = args[args.indexOf("--to") + 1]; const provider = detectProviders().find((item) => item.id === target);

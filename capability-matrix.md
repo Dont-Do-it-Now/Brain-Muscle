@@ -21,3 +21,14 @@
 | Dashboard 연동 | 없음 | 없음 | unsupported by design: 읽기 전용 계약도 후속 |
 
 P0 재현 기록은 [`docs/p0-cli-probe-2026-12-10.md`](docs/p0-cli-probe-2026-12-10.md)에 저장되어 있으며, hook 발견과 hook이 원문을 교체한다는 주장은 분리한다.
+
+## 공통 작업 가속 capability
+
+`batch_search`, `quick_outline`, `read_slices`, `apply_edits`, `run_checks`는 공통 계약으로 추가한다. Codex/Claude의 현재 probe는 Brain-Muscle MCP adapter가 선언된 상태를 `adapter`로 기록하지만, 실제 MCP 노출·tool 선택·결과 교체는 별도 host acceptance 증거가 필요하다. AGY 실행 파일이 발견되지 않으면 provider 실행은 `unsupported`로 유지한다.
+
+| 가속 경계 | Codex | Claude Code | AGY |
+|---|---|---|---|
+| MCP 설정 | root `.mcp.json`, `${PLUGIN_ROOT}` | root `.claude.mcp.json`, `${CLAUDE_PLUGIN_ROOT}` | root `mcp_config.json`, `${PLUGIN_ROOT}` |
+| SessionStart snapshot | 기존 Codex hook + snapshot 출력 | 기존 Claude hook + snapshot 출력 | root `hooks.json` + snapshot script |
+| 현재 소스 상태 | adapter 선언 | adapter 선언 | plugin 선언 |
+| 실제 host 수용 | 미검증 | 미검증 | 미검증 |

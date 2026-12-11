@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "brain-muscle-acceleration": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/src/acceleration-mcp.mjs"],
+      "tools": {
+        "batch_search": { "eager": true },
+        "quick_outline": { "eager": true },
+        "read_slices": { "eager": true },
+        "apply_edits": { "eager": true },
+        "run_checks": { "eager": true }
+      }
+    }
+  }
+}

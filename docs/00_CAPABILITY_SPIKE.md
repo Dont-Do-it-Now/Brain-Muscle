@@ -3,3 +3,7 @@
 지원 등급: native / session-wrapper / unsupported. Hook이 원문에 내용을 추가할 뿐이면 최초 입력 압축으로 표시하지 않는다. 네이티브 경로가 불가능할 때만 사용자 동의하에 세션 종속 wrapper 검토. PTY/ConPTY는 입력 버퍼, TUI, 권한 승인, Ctrl+C, resize, Unicode, 종료 처리 테스트를 통과해야 한다. 화면 텍스트만으로 안전한 재개 판단이 불가능하면 자동 재개 미지원 처리. 별도 앱/데몬/서버/종료 세션 복원 금지. 산출물 capability-matrix.md와 재현 로그(비밀 제거). P0 실패 기능은 비활성화하고 이유를 보고한다.
 
 현재 로컬 재현 기록: [`p0-cli-probe-2026-12-10.md`](p0-cli-probe-2026-12-10.md). 실제 모델 호출과 PTY/host 수용 테스트는 별도 승인·검증 전까지 미지원/unknown으로 유지한다.
+
+## 작업 가속 capability 추가 경계
+
+공통 stdio MCP 계약과 provider별 manifest/config는 소스에 추가되었지만, MCP server discovery, tool listing, 모델의 실제 tool 선택, SessionStart snapshot 수용은 아직 host acceptance 전이다. 따라서 Codex·Claude·AGY의 가속 기능은 현재 `adapter` 또는 `unknown`으로만 표시하고 `native` 완료로 승격하지 않는다. workspace 안전성·출력 상한·편집 rollback 경계는 코드와 단위 테스트 초안으로 추가되었으나 검증 명령은 별도 승인 전까지 실행하지 않는다.

@@ -54,6 +54,11 @@ CREATE TABLE IF NOT EXISTS retry_jobs (
   id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
   provider TEXT, role TEXT, due_at TEXT, attempts INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS acceleration_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, provider TEXT NOT NULL, tool TEXT NOT NULL,
+  in_bytes INTEGER DEFAULT 0, out_bytes INTEGER DEFAULT 0, duration_ms INTEGER,
+  status TEXT NOT NULL, estimated_tokens INTEGER, source TEXT, created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS sources_session_idx ON sources(session_id);
 CREATE INDEX IF NOT EXISTS sources_access_idx ON sources(last_accessed_at);
 `;
@@ -114,6 +119,13 @@ export class ContextStore {
   }
   recordQuota({ provider, accountGroup = null, status, resetAt = null, source = null, confidence = "unknown", raw = null }) {
     this.db.prepare("INSERT INTO quota_snapshots (provider, account_group, status, reset_at, source, confidence, raw_json, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(provider, accountGroup, status, resetAt, source, confidence, raw ? JSON.stringify(raw) : null, now());
+  }
+  recordAcceleration({ runId = null, provider = "unknown", tool, inBytes = 0, outBytes = 0, durationMs = null, status, estimatedTokens = null, source = "local" }) {
+    if (!tool || !status) throw new Error("가속 이벤트에는 tool과 status가 필요합니다.");
+    this.db.prepare("INSERT INTO acceleration_events (run_id, provider, tool, in_bytes, out_bytes, duration_ms, status, estimated_tokens, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(runId, provider, tool, inBytes, outBytes, durationMs, status, estimatedTokens, source, now());
+  }
+  accelerationStats() {
+    return this.db.prepare("SELECT tool, provider, status, COUNT(*) AS count, COALESCE(SUM(in_bytes), 0) AS in_bytes, COALESCE(SUM(out_bytes), 0) AS out_bytes, COALESCE(SUM(estimated_tokens), 0) AS estimated_tokens FROM acceleration_events GROUP BY tool, provider, status ORDER BY tool, provider, status").all();
   }
   scheduleRetry({ id = randomUUID(), runId, provider = null, role = null, dueAt = null, attempts = 0, status = "SCHEDULED" }) {
     this.db.prepare("INSERT INTO retry_jobs (id, run_id, provider, role, due_at, attempts, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, runId, provider, role, dueAt, attempts, status, now());

@@ -134,6 +134,16 @@ bm route
 
 Installed, authenticated, connected, and runnable are reported separately. An authentication file is only an authentication hint; it is not proof that a current session is connected or runnable.
 
+### 작업 가속 도구
+
+Brain & Muscle은 AGY·Claude Code·Codex CLI에 동일한 로컬 stdio MCP 계약을 제공할 수 있습니다. `batch_search`, `quick_outline`, `read_slices`, `apply_edits`, `run_checks`는 반복 작업의 왕복을 줄이기 위한 도구이며, 기존 provider의 모델·effort·quota·resume 정책을 변경하지 않습니다.
+
+```sh
+bm acceleration status
+```
+
+이 명령은 provider별 가속 capability와 관측된 local metrics를 보여줍니다. host가 실제로 MCP를 노출하거나 모델이 도구를 선택했다는 증거가 없으면 `unknown`으로 남습니다. Codex/Claude의 tool result 교체와 AGY CLI 실행은 별도 acceptance 전까지 지원 완료로 표시하지 않습니다.
+
 ## Context recovery
 
 Explicit stdin compression keeps the original when the result is smaller:

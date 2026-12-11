@@ -58,7 +58,7 @@ test("설정 저장은 mode 범위를 지킨다", () => {
 });
 
 test("provider adapter는 확인된 실행 플래그만 argv로 만든다", () => {
-  assert.deepEqual(buildRunArgs({ provider: "codex", prompt: "계획", model: "verified-model", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["exec", "--model", "verified-model", "-c", "model_reasoning_effort=high", "--cd", "C:/work", "--sandbox", "read-only", "계획"]);
+  assert.deepEqual(buildRunArgs({ provider: "codex", prompt: "계획", model: "verified-model", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["exec", "--model", "verified-model", "-c", "model_reasoning_effort=high", "--sandbox", "read-only", "계획"]);
   assert.deepEqual(buildRunArgs({ provider: "codex", prompt: "이어가기", model: "verified-model", effort: "high", sessionRef: "session-1" }), ["exec", "resume", "session-1", "--model", "verified-model", "-c", "model_reasoning_effort=high", "이어가기"]);
   assert.deepEqual(buildRunArgs({ provider: "claude", prompt: "실행", model: "sonnet", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["--print", "--verbose", "--output-format", "stream-json", "--model", "sonnet", "--effort", "high", "--add-dir", "C:/work", "--permission-mode", "plan", "--", "실행"]);
   assert.throws(() => buildRunArgs({ provider: "agy", prompt: "x" }), /설치되어 있지 않아/);
