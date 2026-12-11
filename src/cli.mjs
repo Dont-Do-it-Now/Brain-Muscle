@@ -166,7 +166,7 @@ async function main() {
     return new Promise((resolve, reject) => {
       const providerArgs = agent === "claude" && !args.includes("--plugin-dir") ? ["--plugin-dir", packageRoot, ...args] : args;
       const target = providerInvocation(agent);
-      const child = spawn(target.command, [...target.prefix, ...providerArgs], { stdio: "inherit", windowsHide: true, env: { ...process.env, BM_PROJECT_DIR: projectDir(root), BM_PROVIDER: agent, BM_TASK_ID: taskId } });
+      const child = spawn(target.command, [...target.prefix, ...providerArgs], { stdio: "inherit", windowsHide: true, env: { ...process.env, BM_PROJECT_DIR: projectDir(root), BM_ACCELERATION_CWD: root, BM_PROVIDER: agent, BM_TASK_ID: taskId } });
       const timer = setTimeout(() => child.kill(), limit);
       child.on("exit", (code, signal) => { clearTimeout(timer); finishTask(taskId, code === 0 ? "completed" : "failed", code, root); if (code === 0) resolve(); else reject(new Error(`${agent} 종료: ${code ?? signal}`)); });
       child.on("error", (error) => { clearTimeout(timer); finishTask(taskId, "failed", 1, root); reject(error); });
