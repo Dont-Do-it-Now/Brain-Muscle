@@ -17,7 +17,7 @@ if (process.env.BM_INTERNAL_RUN_ID) process.exit(0);
 const input = event;
 const eventName = String(input.hook_event_name || input.event_name || input.event || fallbackEvent);
 const sessionId = String(input.session_id || input.sessionId || process.env.BM_SESSION_ID || "current").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
-const root = projectRoot(typeof input.cwd === "string" ? input.cwd : process.cwd());
+const root = projectRoot();
 const metadata = { payload_sha256: `sha256:${createHash("sha256").update(raw).digest("hex")}`, payload_bytes: raw.length };
 if (typeof input.model === "string") metadata.model = input.model;
 if (typeof input.effort === "string") metadata.effort = input.effort;

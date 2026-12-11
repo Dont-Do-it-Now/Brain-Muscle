@@ -70,7 +70,8 @@ export function buildRunArgs(request) {
     const args = sessionRef ? ["exec", "resume", sessionRef] : ["exec"];
     if (model) args.push("--model", model);
     if (effort) args.push("-c", `model_reasoning_effort=${effort}`);
-    if (!sessionRef && cwd) args.push("--cd", cwd);
+    // spawn() already sets the real OS cwd below; --cd would re-parse the same
+    // path string inside codex and risks Windows trailing-dot mangling ("04. Project" -> "04\Project").
     if (!sessionRef && permissionPolicy) args.push("--sandbox", permissionPolicy === "read-only" ? "read-only" : permissionPolicy);
     args.push(prompt || "-");
     return args;
