@@ -1,6 +1,6 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { basename, extname, relative } from "node:path";
+import { basename, extname, relative, resolve } from "node:path";
 import { normalizeAccelerationRequest } from "./acceleration-contract.mjs";
 import { clipUtf8, readWorkspaceText, resolveWorkspacePath, walkWorkspace } from "./acceleration-files.mjs";
 import { runCommands } from "./acceleration-process.mjs";
@@ -34,7 +34,7 @@ function outline(text) {
 }
 
 export function createAccelerationCore({ cwd, signal, limits = {} } = {}) {
-  const root = cwd;
+  const root = realpathSync(resolve(cwd));
   const maxChars = limits.maxChars || 8800;
   const batchSearch = (request) => {
     const input = normalizeAccelerationRequest("batch_search", request);
