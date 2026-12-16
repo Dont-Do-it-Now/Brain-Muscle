@@ -1,6 +1,6 @@
 # Brain & Muscle
 
-Brain & Muscle is a local-first `bm` CLI for Codex CLI and Claude Code. It uses recoverable context handling, explicit provider state, shared JSON settings, and local execution guardrails.
+Brain & Muscle is a local-first `bm` CLI for Codex CLI, Claude Code, and Antigravity (AGY). It uses recoverable context handling, explicit provider state, shared JSON settings, and local execution guardrails.
 
 ## Install
 
@@ -64,6 +64,32 @@ bm run codex
 ```
 
 Codex hooks use the current `SessionStart`/`SessionEnd`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop` schema and require review in `/hooks`. They record session and tool state; Codex `PostToolUse` currently does not support replacing the original tool result, so B&M remains record-only there.
+
+## Antigravity (AGY)
+
+Install the plugin from the latest `master` branch on GitHub. This uses AGY's remote plugin installer, not the current local checkout:
+
+```sh
+agy plugin install https://github.com/Dont-Do-it-Now/Brain-Muscle.git
+agy plugin enable brain-muscle
+agy plugin list --json
+```
+
+The installation provides the `bm-config` Skill, the `brain-muscle-acceleration` MCP server, and the `brain-muscle-snapshot` SessionStart hook. To update to the latest remote branch, reinstall the plugin:
+
+```sh
+agy plugin uninstall brain-muscle
+agy plugin install https://github.com/Dont-Do-it-Now/Brain-Muscle.git
+```
+
+Validate or remove the plugin with:
+
+```sh
+agy plugin validate https://github.com/Dont-Do-it-Now/Brain-Muscle.git --strict
+agy plugin uninstall brain-muscle
+```
+
+AGY's CLI capability and actual model/tool selection remain `unknown` until the host exposes authoritative evidence. Check the observed provider state and metrics with `bm acceleration status`.
 
 ## Configuration
 
