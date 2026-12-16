@@ -77,6 +77,7 @@ function replaceOutput(value) {
   return { value: next, changed };
 }
 const result = replaceOutput(output);
+if (!result.changed) process.exit(0);
 try {
   const store = new ContextStore(root);
   const rawBytes = Buffer.byteLength(JSON.stringify(output ?? ""), "utf8");
@@ -84,5 +85,4 @@ try {
   store.recordCompression({ sessionId, provider: agent, tool: String(input.tool_name || input.tool || "tool-output"), command: String(input.command || ""), processor: "hook", originalBytes: rawBytes, outputBytes: resultBytes, originalTokens: Math.ceil(rawBytes / 4), outputTokens: Math.ceil(resultBytes / 4), savedTokens: Math.max(0, Math.ceil((rawBytes - resultBytes) / 4)), status: result.changed ? "compressed" : "unchanged", replacementAccepted: result.changed && agent === "claude", providerVisible: result.changed && agent === "claude", recoveryReference: result.changed ? String(result.value).match(/sha256:[a-f0-9]{64}/)?.[0] || null : null, source: `${agent}-hook` });
   store.close();
 } catch {}
-if (!result.changed) process.exit(0);
 process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: result.value } }));
