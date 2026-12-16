@@ -30,7 +30,7 @@ function help(topic) {
     handoff: "  handoff check --to <provider>\n                        핸드오프 가능 상태 확인\n  handoff create --to <provider> --goal \"<목표>\"\n                        핸드오프 계약 생성",
     compress: "  compress              stdin 내용을 축약하고 결과를 stdout으로 출력",
     recover: "  recover sha256:<hash> 저장된 원문 복구",
-    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [옵션]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  context restore <id>  저장된 문맥 복구\n  context doctor        문맥 저장소 진단",
+    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  context restore <id>  저장된 문맥 복구\n  context doctor        문맥 저장소 진단",
     run: "  run codex [인자...]   Codex CLI 실행\n  run claude [인자...]  Claude CLI 실행",
     tui: "  tui                   대화형 TUI 실행",
     orchestrate: "  orchestrate create --goal <목표> --brain <provider> --muscle <provider>\n  orchestrate status|recover|retry|execute ...",
@@ -97,7 +97,7 @@ async function main() {
     const { ContextStore } = await import("./context-store.mjs"); const store = new ContextStore(root);
     try {
       const probes = ["codex", "claude", "agy"].map((id) => createAdapter(id));
-      return console.log(JSON.stringify({ providers: await Promise.all(probes.map(async (adapter) => ({ provider: adapter.provider, probe: await adapter.probe() }))), metrics: store.accelerationStats() }, null, 2));
+      return console.log(JSON.stringify({ providers: await Promise.all(probes.map(async (adapter) => ({ provider: adapter.provider, probe: await adapter.probe() }))), metrics: store.accelerationStats(), compression: store.compressionStats() }, null, 2));
     } finally { store.close(); }
   }
   if (command === "handoff") {
@@ -126,7 +126,7 @@ async function main() {
       const { recordBenchmark, writeBenchmarkReport } = await import("./benchmark.mjs");
       const sub = args[1]; const name = args[2];
       if (sub === "record" && name) {
-        const sample = recordBenchmark(name, { mode: value(args, "--mode"), provider: value(args, "--provider"), model: value(args, "--model"), input: value(args, "--input"), output: value(args, "--output"), cacheRead: value(args, "--cache-read"), cacheWrite: value(args, "--cache-write") }, root);
+          const sample = recordBenchmark(name, { mode: value(args, "--mode"), provider: value(args, "--provider"), model: value(args, "--model"), input: value(args, "--input"), output: value(args, "--output"), cacheRead: value(args, "--cache-read"), cacheWrite: value(args, "--cache-write"), source: value(args, "--source"), providerVisible: value(args, "--provider-visible") }, root);
         return console.log(JSON.stringify({ name, recorded: sample }, null, 2));
       }
       if (sub === "report" && name) {

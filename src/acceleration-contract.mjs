@@ -1,4 +1,8 @@
 export const ACCELERATION_TOOLS = Object.freeze([
+  "ctx_execute",
+  "ctx_index",
+  "ctx_search",
+  "ctx_stats",
   "batch_search",
   "quick_outline",
   "read_slices",

@@ -12,7 +12,7 @@ const sessionId = String(payload.session_id || payload.sessionId || process.env.
 const metadata = {};
 for (const key of ["source", "model", "effort", "version", "surface"]) if (typeof payload?.[key] === "string") metadata[key] = payload[key];
 writeState(`session-${sessionId}`, { schema: "bm.session.v1", session_id: sessionId, event, observed_at: new Date().toISOString(), status: event === "session_end" ? "ended" : event === "stop" ? "stopped" : "active", host: "claude", metadata }, projectRoot());
-if (event === "session_start" && process.env.BM_ACCELERATION_SNAPSHOT !== "0") {
+if (event === "session_start" && process.env.BM_ACCELERATION_SNAPSHOT === "1") {
   const output = sessionSnapshotOutput("claude", createSessionSnapshot({ cwd: projectRoot() }));
   if (output) process.stdout.write(JSON.stringify(output));
 }

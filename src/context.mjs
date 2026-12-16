@@ -2,19 +2,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { projectDir, projectRoot } from "./config.mjs";
+import { compressToolOutput } from "./tool-compressor.mjs";
 
-function protectedLine(line, inCode) { return inCode || /^\s*(?:[$>#]|PS [^>]+>)\s/.test(line) || /^\s*(?:at |Error:|Traceback|diff --|@@ )/.test(line); }
 export function shrink(input) {
-  const lines = input.split(/\r?\n/); let inCode = false; let blank = 0; let previous = null; let repeats = 0; const out = [];
-  for (const line of lines) {
-    if (/^\s*```/.test(line)) { inCode = !inCode; out.push(line); previous = line; repeats = 0; blank = 0; continue; }
-    if (!inCode && line.trim() === "") { if (++blank <= 2) out.push(line); continue; }
-    blank = 0;
-    if (protectedLine(line, inCode)) { out.push(line); previous = line; repeats = 0; continue; }
-    if (!inCode && line === previous) { if (++repeats === 3) out.push(`[BM] repeated line omitted: ${line}`); continue; }
-    repeats = 0; previous = line; out.push(line);
-  }
-  return out.join("\n");
+  return compressToolOutput(input).output;
 }
 function estimatedTokens(value) { return Math.ceil(Buffer.byteLength(value, "utf8") / 4); }
 export function measureCompression(input) {

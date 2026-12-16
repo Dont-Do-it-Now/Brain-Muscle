@@ -59,8 +59,16 @@ CREATE TABLE IF NOT EXISTS acceleration_events (
   in_bytes INTEGER DEFAULT 0, out_bytes INTEGER DEFAULT 0, duration_ms INTEGER,
   status TEXT NOT NULL, estimated_tokens INTEGER, source TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS compression_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, run_id TEXT, provider TEXT NOT NULL,
+  tool TEXT NOT NULL, command TEXT, processor TEXT, original_bytes INTEGER NOT NULL,
+  output_bytes INTEGER NOT NULL, original_tokens INTEGER, output_tokens INTEGER,
+  saved_tokens INTEGER DEFAULT 0, status TEXT NOT NULL, replacement_accepted INTEGER NOT NULL DEFAULT 0,
+  provider_visible INTEGER NOT NULL DEFAULT 0, recovery_reference TEXT, source TEXT, created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS sources_session_idx ON sources(session_id);
 CREATE INDEX IF NOT EXISTS sources_access_idx ON sources(last_accessed_at);
+CREATE INDEX IF NOT EXISTS compression_events_session_idx ON compression_events(session_id);
 `;
 
 function now() { return new Date().toISOString(); }
@@ -127,13 +135,19 @@ export class ContextStore {
   accelerationStats() {
     return this.db.prepare("SELECT tool, provider, status, COUNT(*) AS count, COALESCE(SUM(in_bytes), 0) AS in_bytes, COALESCE(SUM(out_bytes), 0) AS out_bytes, COALESCE(SUM(estimated_tokens), 0) AS estimated_tokens FROM acceleration_events GROUP BY tool, provider, status ORDER BY tool, provider, status").all();
   }
+  recordCompression({ sessionId = null, runId = null, provider = "unknown", tool = "unknown", command = null, processor = "generic", originalBytes = 0, outputBytes = 0, originalTokens = null, outputTokens = null, savedTokens = 0, status = "unchanged", replacementAccepted = false, providerVisible = false, recoveryReference = null, source = "local" }) {
+    this.db.prepare("INSERT INTO compression_events (session_id, run_id, provider, tool, command, processor, original_bytes, output_bytes, original_tokens, output_tokens, saved_tokens, status, replacement_accepted, provider_visible, recovery_reference, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, runId, provider, tool, command, processor, originalBytes, outputBytes, originalTokens, outputTokens, savedTokens, status, replacementAccepted ? 1 : 0, providerVisible ? 1 : 0, recoveryReference, source, now());
+  }
+  compressionStats({ provider = null, sessionId = null } = {}) {
+    return this.db.prepare("SELECT provider, tool, processor, status, COUNT(*) AS count, COALESCE(SUM(original_bytes), 0) AS original_bytes, COALESCE(SUM(output_bytes), 0) AS output_bytes, COALESCE(SUM(saved_tokens), 0) AS saved_tokens, SUM(provider_visible) AS provider_visible, SUM(replacement_accepted) AS replacement_accepted FROM compression_events WHERE (? IS NULL OR provider = ?) AND (? IS NULL OR session_id = ?) GROUP BY provider, tool, processor, status ORDER BY provider, tool, processor, status").all(provider, provider, sessionId, sessionId);
+  }
   scheduleRetry({ id = randomUUID(), runId, provider = null, role = null, dueAt = null, attempts = 0, status = "SCHEDULED" }) {
     this.db.prepare("INSERT INTO retry_jobs (id, run_id, provider, role, due_at, attempts, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, runId, provider, role, dueAt, attempts, status, now());
     return id;
   }
   updateRetry(id, status) { return this.db.prepare("UPDATE retry_jobs SET status = ? WHERE id = ? AND status = 'SCHEDULED'").run(status, id).changes === 1; }
   setRetryStatus(id, status) { return this.db.prepare("UPDATE retry_jobs SET status = ? WHERE id = ?").run(status, id).changes === 1; }
-  index(sessionId, text, { kind = "tool-output", label = "stdin", originalPath = null } = {}) {
+  index(sessionId, text, { kind = "tool-output", label = "stdin", originalPath = null, maintain = true } = {}) {
     const config = loadConfig(this.root); const limit = Number(config.contextOptimization?.storage?.maxSourceMiB || 16) * 1024 * 1024;
     const size = bytes(text); if (size > limit) return { stored: false, reason: "source-too-large", maxBytes: limit };
     const redacted = text.replace(/(api[_-]?key|token|password|secret)(\s*[:=]\s*)([^\s,;]+)/gi, "$1$2[REDACTED]");
@@ -142,9 +156,10 @@ export class ContextStore {
     const insertChunk = this.db.prepare("INSERT INTO chunks (source_id, ordinal, text, byte_size, checksum) VALUES (?, ?, ?, ?, ?)");
     const insertFts = this.db.prepare("INSERT INTO chunks_fts (text, source_id, ordinal) VALUES (?, ?, ?)");
     const tx = this.db.transaction(() => { insertSource.run(sourceId, sessionId, kind, label, "sha256:" + hash(text), size, timestamp, timestamp, originalPath); let ordinal = 0; for (let i = 0; i < redacted.length; i += chunkSize) { const part = redacted.slice(i, i + chunkSize); insertChunk.run(sourceId, ordinal, part, bytes(part), "sha256:" + hash(part)); insertFts.run(part, sourceId, ordinal); ordinal += 1; } });
-    tx(); this.touchSession(sessionId); this.gc();
+    tx(); this.touchSession(sessionId); if (maintain) this.gc();
     return { stored: true, handle: `bm://${safeProject(this.root)}/${sessionId}/${sourceId}#0`, sourceId, bytes: size };
   }
+  indexCompressedSource(sessionId, text, options = {}) { return this.index(sessionId, text, { ...options, maintain: false, kind: options.kind || "compressed-omission" }); }
   search(query, sessionId = null, limit = 10) {
     const rows = this.db.prepare(`SELECT source_id, ordinal, snippet(chunks_fts, 0, '[', ']', '…', 24) AS excerpt FROM chunks_fts WHERE chunks_fts MATCH ? AND (? IS NULL OR source_id IN (SELECT id FROM sources WHERE session_id = ?)) LIMIT ?`).all(query, sessionId, sessionId, limit);
     return rows.map((row) => ({ ...row, handle: `bm://${safeProject(this.root)}/${sessionId || "*"}/${row.source_id}#${row.ordinal}` }));
@@ -174,7 +189,7 @@ export class ContextStore {
       return true;
     } catch { return false; }
   }
-  stats() { const dbSize = fileBytes(this.path) + fileBytes(`${this.path}-wal`) + fileBytes(`${this.path}-shm`); return { path: this.path, dbBytes: dbSize, sessions: this.db.prepare("SELECT COUNT(*) AS count FROM sessions").get().count, sources: this.db.prepare("SELECT COUNT(*) AS count FROM sources").get().count, chunks: this.db.prepare("SELECT COUNT(*) AS count FROM chunks").get().count }; }
+  stats() { const dbSize = fileBytes(this.path) + fileBytes(`${this.path}-wal`) + fileBytes(`${this.path}-shm`); const compression = this.db.prepare("SELECT COUNT(*) AS events, COALESCE(SUM(saved_tokens), 0) AS saved_tokens, COALESCE(SUM(original_bytes - output_bytes), 0) AS saved_bytes, COALESCE(SUM(provider_visible), 0) AS provider_visible FROM compression_events").get(); return { path: this.path, dbBytes: dbSize, sessions: this.db.prepare("SELECT COUNT(*) AS count FROM sessions").get().count, sources: this.db.prepare("SELECT COUNT(*) AS count FROM sources").get().count, chunks: this.db.prepare("SELECT COUNT(*) AS count FROM chunks").get().count, compression }; }
   doctor() { const stats = this.stats(); return { ...stats, sqlite: this.db.prepare("SELECT sqlite_version() AS version").get().version, journalMode: this.db.pragma("journal_mode", { simple: true }), fts5: true }; }
 }
 

@@ -6,4 +6,4 @@
 
 ## 작업 가속 capability 추가 경계
 
-공통 stdio MCP 계약과 provider별 manifest/config는 소스에 추가되었지만, MCP server discovery, tool listing, 모델의 실제 tool 선택, SessionStart snapshot 수용은 아직 host acceptance 전이다. 따라서 Codex·Claude·AGY의 가속 기능은 현재 `adapter` 또는 `unknown`으로만 표시하고 `native` 완료로 승격하지 않는다. workspace 안전성·출력 상한·편집 rollback 경계는 코드와 단위 테스트 초안으로 추가되었으나 검증 명령은 별도 승인 전까지 실행하지 않는다.
+공통 stdio MCP 계약, bounded `ctx_execute` routing/compression, SQLite compression metrics, and provider-specific wrapper boundaries are implemented. MCP discovery, tool listing, model tool selection, SessionStart snapshot acceptance, and host replacement acceptance still require runtime evidence. Therefore provider status must remain `adapter` or `unknown` until those checks pass; no provider is promoted to `native` from source inspection alone.

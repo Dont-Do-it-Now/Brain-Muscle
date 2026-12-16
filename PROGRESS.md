@@ -46,6 +46,7 @@
 - read-only git 질의가 빈 workspace에서도 동작하도록 batch search 경계를 보완
 - Codex/Claude plugin root 변수 차이와 Claude root MCP 자동 발견 중복을 host별 설정으로 분리
 - 가속 capability·추천 routing·SQLite metrics·`bm acceleration status` 추가
+- Context-mode-style bounded `ctx_execute` routing, layered tool-output compression, recovery/search indexing, provider-visible compression metrics, and Claude PreToolUse wrapper boundary added
 
 ## 아직 미검증 또는 미지원
 
@@ -58,6 +59,7 @@
 - 실제 provider 유료 호출 기반 Planner/Executor/Reviewer smoke 및 실제 quota exhausted/reset 수치
 - better-sqlite3 Windows 로드, WAL, FTS5, `bm context doctor/stats`는 확인했으나 실제 장기 GC/WAL 회수 시나리오는 추가 검증 필요
 - 새 acceleration Core/MCP의 문법·단위·host acceptance는 아직 검증 명령을 실행하지 않아 미검증
+- Context routing/compression host acceptance for Codex, Claude, and AGY remains unverified until the final provider update and runtime smoke sequence
 
 ## 최종 로컬 검증
 

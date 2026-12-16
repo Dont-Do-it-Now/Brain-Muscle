@@ -160,15 +160,15 @@ bm route
 
 Installed, authenticated, connected, and runnable are reported separately. An authentication file is only an authentication hint; it is not proof that a current session is connected or runnable.
 
-### 작업 가속 도구
+### Context routing and compression
 
-Brain & Muscle은 AGY·Claude Code·Codex CLI에 동일한 로컬 stdio MCP 계약을 제공할 수 있습니다. `batch_search`, `quick_outline`, `read_slices`, `apply_edits`, `run_checks`는 반복 작업의 왕복을 줄이기 위한 도구이며, 기존 provider의 모델·effort·quota·resume 정책을 변경하지 않습니다.
+Brain & Muscle exposes a context-mode-style local routing boundary through stdio MCP. `ctx_execute` runs an allowlisted read-only command, compresses its output, stores omitted content for recovery/search, and returns only the bounded result. `ctx_index`, `ctx_search`, and `ctx_stats` expose the searchable context and compression metrics. Existing batch/search/edit tools remain available.
 
 ```sh
 bm acceleration status
 ```
 
-이 명령은 provider별 가속 capability와 관측된 local metrics를 보여줍니다. host가 실제로 MCP를 노출하거나 모델이 도구를 선택했다는 증거가 없으면 `unknown`으로 남습니다. Codex/Claude의 tool result 교체와 AGY CLI 실행은 별도 acceptance 전까지 지원 완료로 표시하지 않습니다.
+This command reports provider capability, observed routing metrics, provider-visible replacements, and estimated savings. Host discovery and model tool selection remain separate acceptance checks; unsupported provider boundaries are not counted as savings.
 
 ## Context recovery
 
@@ -189,15 +189,15 @@ Context sources and checkpoints are stored per project in `.bm/context/context.s
 bm context session start --provider codex
 some-command | bm context index SESSION_ID --kind tool-output --label build-log
 bm context search "error code" --session SESSION_ID
-bm context benchmark record sample --mode baseline --provider codex --input 12000 --output 500
-bm context benchmark record sample --mode bm --provider codex --input 8400 --output 500
+bm context benchmark record sample --mode baseline --provider codex --source provider --provider-visible true --input 12000 --output 500
+bm context benchmark record sample --mode bm --provider codex --source provider --provider-visible true --input 8400 --output 500
 bm context benchmark report sample --task "동일 작업 비교"
 bm context stats
 bm context gc
 bm context doctor
 ```
 
-Actual provider prompt/tool-output replacement remains unverified and therefore uses the existing fail-open boundary.
+Provider-visible savings require an accepted replacement or an MCP route that the host actually used. Hook-only records, local estimates, and unsupported Codex/AGY replacement paths are reported separately.
 
 ## Handoff contracts
 
