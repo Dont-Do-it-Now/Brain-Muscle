@@ -27,7 +27,7 @@ function invocation(command) {
 }
 function commandText(command, args) {
   const target = invocation(command);
-  try { return execFileSync(target.command, [...target.prefix, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (error) { return `${error.stdout || ""}${error.stderr || ""}`; }
+  try { return execFileSync(target.command, [...target.prefix, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, windowsHide: true }); } catch (error) { return `${error.stdout || ""}${error.stderr || ""}`; }
 }
 function has(text, pattern) { return pattern.test(text); }
 
@@ -42,8 +42,9 @@ export function probeProvider(id) {
   const definition = PROVIDERS[id];
   if (!definition) return { id, installed: false, status: "unsupported", reason: "unknown_provider" };
   if (!commandExists(definition.command)) return { id, installed: false, status: id === "agy" ? "unsupported" : "unavailable", version: null, capabilities: definition.supports, acceleration: providerAccelerationCapability(id, { status: id === "agy" ? "unsupported" : "unknown", evidence: ["provider_command_not_found"] }) };
+  if (id === "agy") return { id, installed: true, status: "installed", version: null, capabilities: definition.supports, evidence: { versionArgs: [], helpArgs: [], reason: "AGY capability probing is host-managed" }, acceleration: providerAccelerationCapability(id, { evidence: ["provider_command_found", "agy_capability_probe_skipped"], status: "unknown" }) };
   const version = commandText(definition.command, definition.versionArgs).trim().split(/\r?\n/)[0] || null;
-  const help = commandText(definition.command, definition.helpArgs);
+  const help = id === "agy" ? "" : commandText(definition.command, definition.helpArgs);
   const capabilities = { ...definition.supports };
   if (id === "codex") {
     capabilities.modelSelection = has(help, /--model\s+<MODEL>/);

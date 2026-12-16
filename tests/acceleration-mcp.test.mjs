@@ -15,5 +15,6 @@ test("stdio MCP는 initialize와 tools/list를 처리한다", async () => {
   const initialized = await server.handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   const listed = await server.handle({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   assert.equal(initialized.result.serverInfo.name, "brain-muscle-acceleration");
-  assert.equal(listed.result.tools.length, 5);
+  assert.equal(listed.result.tools.length, 9);
+  assert.deepEqual(listed.result.tools.slice(0, 4).map((tool) => tool.name), ["ctx_execute", "ctx_index", "ctx_search", "ctx_stats"]);
 });
