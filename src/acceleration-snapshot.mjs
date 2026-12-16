@@ -21,6 +21,6 @@ export function createSessionSnapshot({ cwd = process.cwd(), maxBytes = 1536 } =
 export function sessionSnapshotOutput(host, snapshot) {
   if (!snapshot?.text) return null;
   if (host === "claude") return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: snapshot.text } };
-  if (host === "codex") return { hookSpecificOutput: { hookEventName: "SessionStart", additional_context: snapshot.text } };
+  if (host === "codex") return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: snapshot.text } };
   return null;
 }
