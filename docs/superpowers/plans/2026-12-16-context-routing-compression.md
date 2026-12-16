@@ -39,9 +39,9 @@
 - Produce `compressToolOutput(input, options) -> { output, changed, originalBytes, outputBytes, estimatedOriginalTokens, estimatedOutputTokens, savedEstimatedTokens, recoveryRequired, protectedReasons }`.
 - Preserve `compressAndStore` as the recovery-compatible public entry point.
 
-- [ ] **Step 1:** Add deterministic normalization, protected-line detection, command processors, and bounded output clipping to `src/tool-compressor.mjs`.
-- [ ] **Step 2:** Reuse the compressor from `src/context.mjs` without changing existing stdin compression behavior.
-- [ ] **Step 3:** Ensure unchanged, protected, malformed, and over-limit inputs return the original output with zero savings.
+- [x] **Step 1:** Add deterministic normalization, protected-line detection, command processors, and bounded output clipping to `src/tool-compressor.mjs`.
+- [x] **Step 2:** Reuse the compressor from `src/context.mjs` without changing existing stdin compression behavior.
+- [x] **Step 3:** Ensure unchanged, protected, malformed, and over-limit inputs return the original output with zero savings.
 
 ### Task 2: SQLite compression metrics and retrieval records
 
@@ -52,10 +52,10 @@
 - Add `compression_events` storage with provider, session/run, tool, command, original/output bytes, estimated tokens, status, replacement acceptance, recovery reference, and timestamp.
 - Produce `recordCompression(event)`, `compressionStats(filters)`, and `indexCompressedSource(...)` methods.
 
-- [ ] **Step 1:** Extend the existing schema with additive tables/indexes and preserve existing databases.
-- [ ] **Step 2:** Record compression events separately from provider usage and acceleration events.
-- [ ] **Step 3:** Add per-tool/provider/session aggregation with saved bytes and estimated tokens.
-- [ ] **Step 4:** Keep original content in the recovery store and index omitted content for later `context search` retrieval.
+- [x] **Step 1:** Extend the existing schema with additive tables/indexes and preserve existing databases.
+- [x] **Step 2:** Record compression events separately from provider usage and acceleration events.
+- [x] **Step 3:** Add per-tool/provider/session aggregation with saved bytes and estimated tokens.
+- [x] **Step 4:** Keep original content in the recovery store and index omitted content for later `context search` retrieval.
 
 ### Task 3: Command classification and local routing
 
@@ -69,10 +69,10 @@
 - Produce `routeToolRequest(request, options) -> { result, compression, route }`.
 - Expose MCP tools `ctx_execute`, `ctx_batch_execute`, `ctx_index`, `ctx_search`, and `ctx_stats` with bounded result compression.
 
-- [ ] **Step 1:** Classify read-only shell, git, test, build, package, directory, and file-read requests while rejecting writes and ambiguous commands.
-- [ ] **Step 2:** Execute supported requests through the existing acceleration core and pass results through the compressor.
-- [ ] **Step 3:** Return a recovery reference and explicit `replacementAccepted`/`providerVisible` flags in the MCP envelope.
-- [ ] **Step 4:** Record metrics without blocking the response path and preserve redaction limits.
+- [x] **Step 1:** Classify read-only shell, git, test, build, package, directory, and file-read requests while rejecting writes and ambiguous commands.
+- [x] **Step 2:** Execute supported requests through the existing acceleration core and pass results through the compressor.
+- [x] **Step 3:** Return a recovery reference and explicit `replacementAccepted`/`providerVisible` flags in the MCP envelope.
+- [x] **Step 4:** Record metrics without blocking the response path and preserve redaction limits.
 
 ### Task 4: Provider hook boundaries and timeout fix
 
@@ -89,10 +89,10 @@
 - Codex `PostToolUse`: record-only with explicit unsupported replacement status.
 - Session hooks: write minimal state and avoid synchronous workspace scans.
 
-- [ ] **Step 1:** Remove workspace snapshot generation from the five-second session hook path and move it behind explicit MCP/CLI access.
-- [ ] **Step 2:** Add payload size/time guards and make all hook error paths return promptly.
-- [ ] **Step 3:** Route Claude tool output through the shared compressor and record accepted replacement metrics.
-- [ ] **Step 4:** Record Codex/AGY unsupported replacement events without reporting savings.
+- [x] **Step 1:** Remove workspace snapshot generation from the five-second session hook path and move it behind explicit MCP/CLI access.
+- [x] **Step 2:** Add payload size/time guards and make all hook error paths return promptly.
+- [x] **Step 3:** Route Claude tool output through the shared compressor and record accepted replacement metrics.
+- [x] **Step 4:** Record Codex/AGY unsupported replacement events without reporting savings.
 
 ### Task 5: CLI benchmark and operational reporting
 
@@ -105,9 +105,9 @@
 - `bm context benchmark report` must distinguish `provider`, `local-estimate`, `replacement-unsupported`, and `not-measured` sources.
 - `bm acceleration status` and `bm context stats` must expose compression counts and estimated savings.
 
-- [ ] **Step 1:** Connect benchmark records to compression events and provider usage instead of accepting unverified numbers as provider savings.
-- [ ] **Step 2:** Add report fields for route, provider visibility, recovery, saved tokens, and confidence.
-- [ ] **Step 3:** Document equivalent baseline/BM runs and unsupported provider boundaries in English.
+- [x] **Step 1:** Connect benchmark records to compression events and provider usage instead of accepting unverified numbers as provider savings.
+- [x] **Step 2:** Add report fields for route, provider visibility, recovery, saved tokens, and confidence.
+- [x] **Step 3:** Document equivalent baseline/BM runs and unsupported provider boundaries in English.
 
 ### Task 6: Final acceptance, packaging, and provider updates
 
@@ -116,9 +116,9 @@
 - Modify: `capability-matrix.md`
 - Modify: `docs/00_CAPABILITY_SPIKE.md`
 
-- [ ] **Step 1:** Review all changed source and generated docs for unsupported claims and English Git-facing content.
-- [ ] **Step 2:** Run the final build/check sequence only after all implementation is complete.
-- [ ] **Step 3:** Fix final-build failures, then rerun the final build/check sequence once.
-- [ ] **Step 4:** Commit only the intended implementation, docs, and benchmark artifacts with an English Conventional Commit and the required author identity.
-- [ ] **Step 5:** Push the final branch to `origin/master`.
-- [ ] **Step 6:** Update the locally installed Codex and Claude integrations and refresh the AGY plugin from the pushed repository; report any host acceptance limitation separately.
+- [x] **Step 1:** Review all changed source and generated docs for unsupported claims and English Git-facing content.
+- [x] **Step 2:** Run the final build/check sequence only after all implementation is complete.
+- [x] **Step 3:** Fix final-build failures, then rerun the final build/check sequence once.
+- [x] **Step 4:** Commit only the intended implementation, docs, and benchmark artifacts with an English Conventional Commit and the required author identity.
+- [x] **Step 5:** Push the final branch to `origin/master`.
+- [x] **Step 6:** Update the locally installed Codex and Claude integrations and refresh the AGY plugin from the pushed repository; report any host acceptance limitation separately.
