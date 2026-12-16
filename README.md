@@ -189,6 +189,9 @@ Context sources and checkpoints are stored per project in `.bm/context/context.s
 bm context session start --provider codex
 some-command | bm context index SESSION_ID --kind tool-output --label build-log
 bm context search "error code" --session SESSION_ID
+bm context benchmark record sample --mode baseline --provider codex --input 12000 --output 500
+bm context benchmark record sample --mode bm --provider codex --input 8400 --output 500
+bm context benchmark report sample --task "동일 작업 비교"
 bm context stats
 bm context gc
 bm context doctor
