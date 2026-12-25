@@ -1,6 +1,6 @@
 {
   "name": "brain-muscle",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Brain & Muscle local context and session controls",
   "mcpServers": "./.claude.mcp.json",
   "hooks": "./plugins/brain-muscle/hooks/claude-hooks.json"
