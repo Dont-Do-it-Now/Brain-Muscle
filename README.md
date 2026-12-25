@@ -11,7 +11,7 @@ git clone https://github.com/Dont-Do-it-Now/Brain-Muscle
 cd Brain-Muscle
 npm install
 npm pack
-npm exec --package ./brain-muscle-cli-0.1.0.tgz -- bm --help
+npm exec --package ./brain-muscle-cli-0.2.3.tgz -- bm --help
 ```
 
 First-run setup is deliberately preview-first:
@@ -75,7 +75,7 @@ agy plugin enable brain-muscle
 agy plugin list --json
 ```
 
-The installation provides the `bm-config` Skill, the `brain-muscle-acceleration` MCP server, and the `brain-muscle-snapshot` SessionStart hook. To update to the latest remote branch, reinstall the plugin:
+The `/bm:orchestrate`, `/bm:status`, `/bm:config` commands (`bm-orchestrate`, `bm-status`, `bm-config` skills in Codex and AGY) are installed separately with `bm setup --apply`. The plugin provides the `brain-muscle-acceleration` MCP server, and the `brain-muscle-snapshot` SessionStart hook. To update to the latest remote branch, reinstall the plugin:
 
 ```sh
 agy plugin uninstall brain-muscle
@@ -162,13 +162,25 @@ Installed, authenticated, connected, and runnable are reported separately. An au
 
 ### Context routing and compression
 
-Brain & Muscle exposes a context-mode-style local routing boundary through stdio MCP. `ctx_execute` runs an allowlisted read-only command, compresses its output, stores omitted content for recovery/search, and returns only the bounded result. `ctx_index`, `ctx_search`, and `ctx_stats` expose the searchable context and compression metrics. Existing batch/search/edit tools remain available.
+Brain & Muscle exposes local tool routing through stdio MCP. `ctx_execute` runs commands from an allowlist. Use it only with trusted commands and arguments since tools such as Node and npm can execute scripts with the current user's permissions. Output compression follows `context.enabled` and `context.compression`. When compression meets the configured minimum savings after including the recovery notice, BM stores the original and returns a recovery reference. `ctx_index`, `ctx_search`, and `ctx_stats` expose the searchable context and compression metrics.
 
 ```sh
+bm gain              # tool output kept out of the context, last 30 days
+bm gain --days 7 --json
 bm acceleration status
 ```
 
+`bm gain` compares output sizes only. It is not a billing figure, does not subtract what the host would have cut by itself, and warns when one large run dominates the total.
+
 This command reports provider capability, observed routing metrics, provider-visible replacements, and estimated savings. Host discovery and model tool selection remain separate acceptance checks; unsupported provider boundaries are not counted as savings.
+
+#### Claude Code hook behavior
+
+- `context.compression.filters.search` (default `true`): groups `grep`/`rg`/`findstr`/`Select-String` and Grep tool output by file.
+- `context.dedupeReads` (default `true`): blocks a repeated Read of an unchanged range once; the next identical Read passes.
+- A blocked large code or Markdown file comes with a short symbol outline.
+
+Ideas (reimplemented, no code copied) come from read-once, token-optimizer, aider, and [RTK](https://github.com/rtk-ai/rtk).
 
 ## Context recovery
 
@@ -179,11 +191,13 @@ some-command | bm compress
 bm recover sha256:<hash>
 ```
 
-Original bytes are stored in `.bm/recovery/` and verified with SHA-256. Code blocks, commands, errors, stack traces, and diff-like lines are preserved. If compression is not smaller, input passes through unchanged.
+Original bytes are stored in `.bm/recovery/` and verified with SHA-256. They are never deleted automatically unless you opt in with `contextOptimization.storage.recoveryRetentionDays` (default `0`, keep forever). `bm context stats` shows their size. Code blocks, commands, errors, stack traces, and diff-like lines are preserved. If compression is not smaller, input passes through unchanged.
 
 ### SQLite context pipeline
 
-Context sources and checkpoints are stored per project in `.bm/context/context.sqlite`. The feature uses FTS5 and performs incremental retention cleanup when a session starts or ends; active, resumable, handoff-pending, quota-waiting, and pinned sessions are protected.
+Context sources and checkpoints are stored per project in `.bm/context/context.sqlite`. The feature uses FTS5 and performs incremental retention cleanup when a session starts or ends; resumable, handoff-pending, quota-waiting, and pinned sessions are protected. An `ACTIVE` session that has not been used for `retentionDays` is treated as abandoned and removed, and statistics older than `statsRetentionDays` (30) are dropped. When the database exceeds `maxDbMiB`, the least recently used sources go first, only as many as needed.
+
+The Claude hook does not open SQLite on every tool call. It leaves small records in `.bm/spool/`, and the next command, MCP call, or session end moves them into the database.
 
 ```sh
 bm context session start --provider codex
@@ -218,20 +232,39 @@ Contracts contain the goal, related files, constraints, and acceptance criteria.
 The orchestrator keeps the existing Single mode and adds an explicit Planner/Executor run:
 
 ```sh
-bm orchestrate create --goal "작업 목표" --brain codex --muscle claude
+bm orchestrate create --goal "작업 목표" --brain codex   # brain과 muscle은 같은 CLI
+bm orchestrate list
 bm orchestrate status <run-id>
 bm orchestrate retry <run-id>   # reset 시각과 backoff 도래 후
 bm orchestrate execute <run-id>
 ```
 
+Role models come from `orchestrator.hosts.<cli>.brain|muscle`. When a run stops on quota it continues from the step that stopped instead of planning again.
+
+- `resume.max_retries` (default `3`): how many times a live run resumes by itself. After that it stays `WAITING_QUOTA`.
+- `retry.enabled` (default `false`): retries transient connection errors, only in the read-only planning and review steps.
+- `orchestrator.fallback` (default off): continues with the next candidate model after confirmed quota exhaustion. A candidate from another CLI is used only when `handoff.cross_provider` is `true`.
+
+```sh
+bm config set orchestrator.fallback '{"enabled":true,"brain":[],"muscle":[{"model":"haiku"}]}'
+```
+
 Execution is provider-aware and uses the verified CLI flags available in the local probe. The planner is read-only, the executor uses the configured write policy, and review is optional. A quota retry job is scheduled only when the provider supplies a reset timestamp; with `resume.enabled=true`, a live orchestrator waits for reset plus the configured grace and resumes the same run, while `bm orchestrate retry` remains the explicit path when resume is off. `agy` is detected as unsupported when its CLI is absent; it is never guessed or silently substituted. Model lists and quota exhaustion remain unknown until the provider exposes authoritative evidence.
+
+## Benchmark
+
+```sh
+node benchmarks/bench.mjs --n 30 <package-path> [other-package-path]
+```
+
+With two paths it alternates samples between them and prints P50/P95/P99/max. It never calls a model. Results are in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md).
 
 ## Support boundaries
 
 Implemented locally:
 
 - `bm` CLI, `.bm/` state, atomic JSON configuration, TUI/Skill schema parity
-- explicit Orchestrator Planner/Executor cross-provider execution path (mock-verified; real provider call not claimed)
+- explicit Orchestrator Planner/Executor path, same-CLI fallback, and quota resume (mock-verified; real quota exhaustion not observed)
 - provider discovery and conservative state reporting
 - recoverable context compression and SHA-256 restoration
 - Claude `PostToolUse` response generation
