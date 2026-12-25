@@ -1,10 +1,10 @@
 {
   "hooks": {
     "SessionStart": [{ "matcher": "", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-session-hook.mjs\" session_start", "timeout": 5 }] }],
-    "UserPromptSubmit": [{ "matcher": "", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-session-hook.mjs\" user_prompt_submit", "timeout": 5 }] }],
-    "PreToolUse": [{ "matcher": "Bash|Shell", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/native-hook.mjs\" claude PreToolUse", "timeout": 5 }] }],
-    "PostToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/native-hook.mjs\" claude PostToolUse", "timeout": 5 }] }],
-    "Stop": [{ "matcher": "", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-session-hook.mjs\" stop", "timeout": 5 }] }],
+    "UserPromptSubmit": [{ "matcher": "", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-session-hook.mjs\" user_prompt_submit", "timeout": 5, "async": true }] }],
+    "PreToolUse": [{ "matcher": "Read", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/native-hook.mjs\" claude PreToolUse", "timeout": 5 }] }],
+    "PostToolUse": [{ "matcher": "^(Bash|PowerShell|Grep|mcp__(?!.*brain-muscle).*)$", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/native-hook.mjs\" claude PostToolUse", "timeout": 5 }] }],
+    "Stop": [{ "matcher": "", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-session-hook.mjs\" stop", "timeout": 5, "async": true }] }],
     "SessionEnd": [{ "matcher": "", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-session-hook.mjs\" session_end", "timeout": 3 }] }]
   }
 }

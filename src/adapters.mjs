@@ -1,7 +1,10 @@
-import { spawn } from "node:child_process";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { providerAccelerationCapability } from "./acceleration-contract.mjs";
+import { killTree } from "./acceleration-process.mjs";
+import { findCli } from "./find-command.mjs";
 
 const PROVIDERS = {
   codex: { command: "codex", versionArgs: ["--version"], helpArgs: ["exec", "--help"], supports: { nonInteractive: true, modelSelection: true, effort: "unknown", supportedEffortsByModel: "unknown", permissionModes: "unknown", structuredOutput: true, resume: true, usage: "unknown", quota: "unknown", cancellation: true, readOnlySandbox: true } },
@@ -9,25 +12,24 @@ const PROVIDERS = {
   agy: { command: "agy", versionArgs: ["--version"], helpArgs: ["--help"], supports: { nonInteractive: "unknown", modelSelection: "unknown", effort: "unknown", supportedEffortsByModel: "unknown", permissionModes: "unknown", structuredOutput: "unknown", resume: "unknown", usage: "unknown", quota: "unknown", cancellation: "unknown", readOnlySandbox: "unknown" } },
 };
 
-function commandExists(command) {
-  try { execFileSync(process.platform === "win32" ? "where.exe" : "which", [command], { stdio: "ignore" }); return true; } catch { return false; }
-}
 function invocation(command) {
   if (process.platform !== "win32") return { command, prefix: [] };
-  try {
-    let path = "";
-    for (const candidate of [`${command}.ps1`, `${command}.exe`, `${command}.cmd`, command]) {
-      try { path = execFileSync("where.exe", [candidate], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim().split(/\r?\n/)[0]; } catch {}
-      if (path) break;
-    }
-    if (!path) return { command, prefix: [] };
-    if (path.toLowerCase().endsWith(".ps1")) return { command: "powershell.exe", prefix: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path] };
-    return { command: path, prefix: [] };
-  } catch { return { command, prefix: [] }; }
+  const path = findCli(command);
+  if (!path) return { command, prefix: [] };
+  // npm의 codex.ps1을 거치면 PowerShell 5.1이 stdin의 한글을 깨뜨리므로 node로 직접 실행한다.
+  const script = join(dirname(path), "node_modules", "@openai", "codex", "bin", "codex.js");
+  if (command === "codex" && existsSync(script)) return { command: process.execPath, prefix: [script] };
+  if (path.toLowerCase().endsWith(".ps1")) return { command: "powershell.exe", prefix: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path] };
+  return { command: path, prefix: [] };
 }
+const PROBE_OPTIONS = { encoding: "utf8", timeout: 5000, windowsHide: true };
 function commandText(command, args) {
   const target = invocation(command);
-  try { return execFileSync(target.command, [...target.prefix, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000, windowsHide: true }); } catch (error) { return `${error.stdout || ""}${error.stderr || ""}`; }
+  try { return execFileSync(target.command, [...target.prefix, ...args], { ...PROBE_OPTIONS, stdio: ["ignore", "pipe", "pipe"] }); } catch (error) { return `${error.stdout || ""}${error.stderr || ""}`; }
+}
+function commandTextAsync(command, args) {
+  const target = invocation(command);
+  return new Promise((done) => { execFile(target.command, [...target.prefix, ...args], PROBE_OPTIONS, (error, stdout, stderr) => done(error ? `${stdout || ""}${stderr || ""}` : stdout)).stdin?.end(); });
 }
 function has(text, pattern) { return pattern.test(text); }
 
@@ -38,13 +40,28 @@ export function providerInvocation(id) {
   return invocation(definition.command);
 }
 
-export function probeProvider(id) {
+// 하위 프로세스를 실행하지 않고 설치 여부만 확인한다.
+export function installedProvider(id) {
   const definition = PROVIDERS[id];
   if (!definition) return { id, installed: false, status: "unsupported", reason: "unknown_provider" };
-  if (!commandExists(definition.command)) return { id, installed: false, status: id === "agy" ? "unsupported" : "unavailable", version: null, capabilities: definition.supports, acceleration: providerAccelerationCapability(id, { status: id === "agy" ? "unsupported" : "unknown", evidence: ["provider_command_not_found"] }) };
-  if (id === "agy") return { id, installed: true, status: "installed", version: null, capabilities: definition.supports, evidence: { versionArgs: [], helpArgs: [], reason: "AGY capability probing is host-managed" }, acceleration: providerAccelerationCapability(id, { evidence: ["provider_command_found", "agy_capability_probe_skipped"], status: "unknown" }) };
-  const version = commandText(definition.command, definition.versionArgs).trim().split(/\r?\n/)[0] || null;
-  const help = id === "agy" ? "" : commandText(definition.command, definition.helpArgs);
+  if (!findCli(definition.command)) return { id, installed: false, status: id === "agy" ? "unsupported" : "unavailable", version: null, capabilities: definition.supports, acceleration: providerAccelerationCapability(id, { status: id === "agy" ? "unsupported" : "unknown", evidence: ["provider_command_not_found"] }) };
+  return { id, installed: true, status: "installed", version: null, capabilities: definition.supports, evidence: { versionArgs: [], helpArgs: [], reason: id === "agy" ? "AGY capability probing is host-managed" : "not_probed" }, acceleration: providerAccelerationCapability(id, { evidence: ["provider_command_found", ...(id === "agy" ? ["agy_capability_probe_skipped"] : [])], status: "unknown" }) };
+}
+export function probeProvider(id) {
+  const base = installedProvider(id);
+  if (!base.installed || id === "agy") return base;
+  const { command, versionArgs, helpArgs } = PROVIDERS[id];
+  return describe(id, commandText(command, versionArgs), commandText(command, helpArgs));
+}
+export async function probeProviderAsync(id) {
+  const base = installedProvider(id);
+  if (!base.installed || id === "agy") return base;
+  const { command, versionArgs, helpArgs } = PROVIDERS[id];
+  return describe(id, ...await Promise.all([commandTextAsync(command, versionArgs), commandTextAsync(command, helpArgs)]));
+}
+function describe(id, versionText, help) {
+  const definition = PROVIDERS[id];
+  const version = versionText.trim().split(/\r?\n/)[0] || null;
   const capabilities = { ...definition.supports };
   if (id === "codex") {
     capabilities.modelSelection = has(help, /--model\s+<MODEL>/);
@@ -67,7 +84,10 @@ export function probeProvider(id) {
 export function buildRunArgs(request) {
   const { provider, prompt = "", model, effort, cwd, sessionRef, permissionPolicy = "read-only" } = request;
   if (!PROVIDERS[provider]) throw new Error(`지원하지 않는 provider: ${provider}`);
-  if (provider === "agy") throw new Error("AGY CLI가 설치되어 있지 않아 실행할 수 없습니다.");
+  if (provider === "agy") {
+    const args = ["-p", prompt, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
+    return [...args, "--mode", permissionPolicy === "read-only" ? "plan" : "accept-edits"];
+  }
   if (provider === "codex") {
     const args = sessionRef ? ["exec", "resume", sessionRef] : ["exec"];
     if (model) args.push("--model", model);
@@ -82,24 +102,28 @@ export function buildRunArgs(request) {
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
   if (cwd) args.push("--add-dir", cwd);
-  if (permissionPolicy) args.push("--permission-mode", permissionPolicy === "read-only" ? "plan" : permissionPolicy);
+  if (permissionPolicy) args.push("--permission-mode", permissionPolicy === "read-only" ? "plan" : permissionPolicy === "workspace-write" ? "acceptEdits" : permissionPolicy);
   if (sessionRef) args.push("--resume", sessionRef);
-  args.push("--", prompt);
+  if (prompt) args.push("--", prompt);
   return args;
 }
 
 export function createAdapter(provider) {
-  const probe = probeProvider(provider);
   return {
     provider,
-    probe: async () => probe,
+    probe: () => probeProviderAsync(provider),
     listModels: async () => ({ status: "unknown", models: [], reason: "CLI help does not expose an authoritative model list" }),
     quota: async () => ({ status: "unknown", source: null, checkedAt: new Date().toISOString() }),
     run(request, signal) {
-      if (!probe.installed) throw new Error(`${provider} CLI가 설치되어 있지 않습니다.`);
+      if (!installedProvider(provider).installed) throw new Error(`${provider} CLI가 설치되어 있지 않습니다.`);
       const target = invocation(providerDefinition(provider).command);
-      const child = spawn(target.command, [...target.prefix, ...buildRunArgs({ ...request, provider })], { cwd: request.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal, env: { ...process.env, BM_INTERNAL_RUN_ID: request.runId || process.env.BM_INTERNAL_RUN_ID || "" } });
-      return eventsFromChild(child, provider);
+      // codex.ps1을 거치면 PowerShell이 인자의 따옴표를 깨뜨리므로 codex prompt는 stdin으로 준다.
+      // Windows 명령줄은 32,767자까지라 긴 claude prompt도 stdin으로 준다.
+      const stdinPrompt = provider === "codex" || (provider === "claude" && process.platform === "win32" && String(request.prompt).length > 20000) ? request.prompt : null;
+      const args = buildRunArgs({ ...request, provider, ...(stdinPrompt ? { prompt: "" } : {}) });
+      const child = spawn(target.command, [...target.prefix, ...args], { cwd: request.cwd, stdio: [stdinPrompt ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, BM_INTERNAL_RUN_ID: request.runId || process.env.BM_INTERNAL_RUN_ID || "" } });
+      if (stdinPrompt) { child.stdin.on("error", () => {}); child.stdin.end(stdinPrompt); }
+      return eventsFromChild(child, provider, signal);
     },
     resume(request, signal) {
       if (!request?.sessionRef) throw new Error("세션 재개에는 sessionRef가 필요합니다.");
@@ -130,6 +154,11 @@ function parseLine(line, provider) {
   } catch { return { output: line, usage: null, quota: null }; }
 }
 export function parseProviderStreamLine(line, provider) { return parseLine(line, provider); }
+// 답변 본문에 나온 'authentication' 같은 단어를 오류로 보지 않도록 stderr와 stdout 끝부분만 본다.
+function errorText(output) {
+  const join = (stream) => output.filter((event) => (event.stream === "stderr") === stream).map((event) => event.data).join("");
+  return `${join(true).slice(-8000)}\n${join(false).slice(-2000)}\n`;
+}
 export function classifyProviderError(text = "") {
   if (/(?:quota|rate limit|too many requests|usage limit)/i.test(text)) return "quota_exhausted";
   if (/(?:unauthori[sz]ed|authentication|login required|invalid credential|api key)/i.test(text)) return "auth_required";
@@ -140,14 +169,20 @@ export function classifyProviderError(text = "") {
   return "unknown";
 }
 
-export async function* eventsFromChild(child, provider) {
+// spawn의 signal 옵션은 바로 아래 프로세스만 끝내므로 쓰지 않고 하위 프로세스 전체를 끝낸다.
+export async function* eventsFromChild(child, provider, signal = null) {
   yield { type: "started", provider, at: new Date().toISOString() };
   const queue = [];
   const waiters = [];
   const output = [];
   const push = (event) => { const waiter = waiters.shift(); if (waiter) waiter(event); else queue.push(event); };
   const take = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve) => waiters.push(resolve));
-  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
+  const closed = new Promise((resolve) => {
+    child.once("close", (code, closeSignal) => resolve({ code, signal: closeSignal }));
+    child.once("error", (error) => resolve({ code: null, signal: null, error }));
+  });
+  const abort = () => killTree(child);
+  if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
   const readStream = async (stream, channel) => {
     try {
       const input = createInterface({ input: stream });
@@ -165,13 +200,21 @@ export async function* eventsFromChild(child, provider) {
   };
   let result;
   const complete = Promise.all([readStream(child.stdout, "stdout"), readStream(child.stderr, "stderr"), closed]).then((values) => { result = values[2]; push(null); });
-  while (true) {
-    const event = await take();
-    if (event === null) break;
-    yield event;
+  let finished = false;
+  try {
+    while (true) {
+      const event = await take();
+      if (event === null) break;
+      yield event;
+    }
+    await complete;
+    finished = true;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    if (!finished) abort(); // 받는 쪽이 중간에 그만두면 프로세스를 남기지 않는다.
   }
-  await complete;
-  if (result.signal) yield { type: "cancelled", provider, signal: result.signal };
+  if (result.error) yield { type: "output", provider, stream: "stderr", data: `${result.error.message}\n` };
+  if (result.signal || signal?.aborted) yield { type: "cancelled", provider, signal: result.signal || "abort" };
   else if (result.code === 0) yield { type: "completed", provider, code: result.code };
-  else yield { type: "failed", provider, code: result.code, errorKind: classifyProviderError(output.map((event) => event.data).join("")) };
+  else yield { type: "failed", provider, code: result.code, errorKind: classifyProviderError(errorText(output) + (result.error?.message || "")) };
 }

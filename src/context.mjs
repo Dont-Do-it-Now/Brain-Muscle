@@ -1,40 +1,37 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { projectDir, projectRoot } from "./config.mjs";
+import { replaceFile } from "./atomic.mjs";
+import { ensureDataDir, projectDir, projectRoot } from "./config.mjs";
 import { compressToolOutput } from "./tool-compressor.mjs";
 
-export function shrink(input) {
-  return compressToolOutput(input).output;
-}
-function estimatedTokens(value) { return Math.ceil(Buffer.byteLength(value, "utf8") / 4); }
-export function measureCompression(input) {
-  const output = shrink(input);
-  const originalBytes = Buffer.byteLength(input, "utf8");
-  const compressedBytes = Buffer.byteLength(output, "utf8");
-  const originalEstimatedTokens = estimatedTokens(input);
-  const compressedEstimatedTokens = estimatedTokens(output);
+export function measureCompression(input, options) {
+  const { output, processor, omittedLines, changed, originalBytes, outputBytes, estimatedOriginalTokens, estimatedOutputTokens } = compressToolOutput(input, options);
+  const savedEstimatedTokens = estimatedOriginalTokens - estimatedOutputTokens;
   return {
-    output,
-    changed: output.length < input.length,
-    originalBytes,
-    compressedBytes,
-    savedBytes: originalBytes - compressedBytes,
-    originalEstimatedTokens,
-    compressedEstimatedTokens,
-    savedEstimatedTokens: originalEstimatedTokens - compressedEstimatedTokens,
-    byteReduction: originalBytes ? (originalBytes - compressedBytes) / originalBytes : 0,
-    estimatedTokenReduction: originalEstimatedTokens ? (originalEstimatedTokens - compressedEstimatedTokens) / originalEstimatedTokens : 0,
+    output, processor, omittedLines, changed, originalBytes,
+    compressedBytes: outputBytes,
+    savedBytes: originalBytes - outputBytes,
+    originalEstimatedTokens: estimatedOriginalTokens,
+    compressedEstimatedTokens: estimatedOutputTokens,
+    savedEstimatedTokens,
+    byteReduction: originalBytes ? (originalBytes - outputBytes) / originalBytes : 0,
+    estimatedTokenReduction: estimatedOriginalTokens ? savedEstimatedTokens / estimatedOriginalTokens : 0,
   };
 }
-export function compressAndStore(input, root = projectRoot()) {
-  const measurement = measureCompression(input);
-  const output = measurement.output;
-  if (!measurement.changed) return { output: input, changed: false, ...measurement, output: input };
-  const hash = createHash("sha256").update(input).digest("hex");
-  const dir = join(projectDir(root), "recovery"); mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, hash), input, { mode: 0o600 });
-  return { ...measurement, reference: `sha256:${hash}` };
+// 원문을 SHA-256 이름으로 한 번만 저장한다.
+export function storeOriginal(input, root = projectRoot()) {
+  const data = Buffer.from(input, "utf8");
+  const hash = createHash("sha256").update(data).digest("hex");
+  const path = join(ensureDataDir(root, "recovery"), hash);
+  if (statSync(path, { throwIfNoEntry: false })?.size !== data.length) replaceFile(path, data);
+  else { const time = new Date(); utimesSync(path, time, time); }
+  return { path, reference: `sha256:${hash}` };
+}
+export function compressAndStore(input, root = projectRoot(), { minSavedBytes = 1, ...options } = {}) {
+  const measurement = measureCompression(input, options);
+  if (!measurement.changed || measurement.savedBytes < minSavedBytes) return { ...measurement, output: input, changed: false };
+  return { ...measurement, ...storeOriginal(input, root) };
 }
 export function recover(reference, root = projectRoot()) {
   const hash = reference.replace(/^sha256:/, "");

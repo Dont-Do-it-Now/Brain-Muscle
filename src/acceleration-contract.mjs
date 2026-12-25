@@ -10,6 +10,13 @@ export const ACCELERATION_TOOLS = Object.freeze([
   "run_checks",
 ]);
 
+export function hostOf(clientName = "") {
+  if (/claude/i.test(clientName)) return "claude";
+  if (/codex/i.test(clientName)) return "codex";
+  if (/antigravity|agy/i.test(clientName)) return "agy";
+  return null;
+}
+
 const TOOL_LIMITS = Object.freeze({
   batch_search: { min: 1, max: 20, field: "queries" },
   quick_outline: { min: 1, max: 40, field: "paths" },
@@ -41,6 +48,7 @@ export function normalizeAccelerationRequest(tool, request = {}) {
   if (tool === "batch_search" && items.some((item) => typeof item.pattern !== "string" || !["text", "regex", "glob", "fuzzy", "git"].includes(item.type || "text"))) throw new Error("batch_search query의 type과 pattern이 올바르지 않습니다.");
   if (tool === "read_slices" && items.some((item) => typeof item.path !== "string" || (item.startLine !== undefined && !Number.isInteger(item.startLine)) || (item.endLine !== undefined && !Number.isInteger(item.endLine)))) throw new Error("read_slices slice의 path와 line 범위가 올바르지 않습니다.");
   if (tool === "apply_edits" && items.some((item) => typeof item.path !== "string" || !Array.isArray(item.hunks) || item.hunks.some((hunk) => typeof hunk.target !== "string" || (hunk.replacement !== undefined && typeof hunk.replacement !== "string")))) throw new Error("apply_edits edit의 path와 hunks가 올바르지 않습니다.");
+  if (tool === "batch_search" && items.some((item) => !item.pattern)) throw new Error("batch_search query의 pattern이 비어 있습니다.");
   if (tool === "run_checks" && items.some((item) => typeof item.command !== "string" || (item.args !== undefined && (!Array.isArray(item.args) || item.args.some((arg) => typeof arg !== "string"))))) throw new Error("run_checks command와 args가 올바르지 않습니다.");
   return {
     ...request,

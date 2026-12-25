@@ -13,6 +13,7 @@ import { ContextStore } from "../src/context-store.mjs";
 import { buildRunArgs, classifyProviderError, eventsFromChild, parseProviderStreamLine, probeProvider, providerInvocation } from "../src/adapters.mjs";
 import { acquireLease, createOrchestration, executeOrchestration, getOrchestration, recoverOrchestrations, retryOrchestration, transitionOrchestration, validatePlan } from "../src/orchestrator.mjs";
 import { decideFallback, normalizeUsage, retryPlan } from "../src/quota.mjs";
+import { detectProviders } from "../src/providers.mjs";
 import { beginTask, finishTask } from "../src/guardrails.mjs";
 import { clipToWidth, displayWidth, terminalWidth } from "../src/tui.mjs";
 
@@ -61,13 +62,16 @@ test("provider adapter는 확인된 실행 플래그만 argv로 만든다", () =
   assert.deepEqual(buildRunArgs({ provider: "codex", prompt: "계획", model: "verified-model", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["exec", "--model", "verified-model", "-c", "model_reasoning_effort=high", "--sandbox", "read-only", "계획"]);
   assert.deepEqual(buildRunArgs({ provider: "codex", prompt: "이어가기", model: "verified-model", effort: "high", sessionRef: "session-1" }), ["exec", "resume", "session-1", "--model", "verified-model", "-c", "model_reasoning_effort=high", "이어가기"]);
   assert.deepEqual(buildRunArgs({ provider: "claude", prompt: "실행", model: "sonnet", effort: "high", cwd: "C:/work", permissionPolicy: "read-only" }), ["--print", "--verbose", "--output-format", "stream-json", "--model", "sonnet", "--effort", "high", "--add-dir", "C:/work", "--permission-mode", "plan", "--", "실행"]);
-  assert.throws(() => buildRunArgs({ provider: "agy", prompt: "x" }), /설치되어 있지 않아/);
+  assert.deepEqual(buildRunArgs({ provider: "agy", prompt: "x" }), ["-p", "x", "--mode", "plan"]);
 });
 
 test("설치되지 않은 AGY는 지원 완료로 표시하지 않는다", () => {
   const result = probeProvider("agy");
   if (result.installed) assert.equal(result.status, "installed");
   else assert.ok(["unsupported", "unavailable"].includes(result.status));
+  const status = detectProviders().find((provider) => provider.id === "agy");
+  assert.equal(status.authenticated, null);
+  assert.equal(status.runnable, status.installed ? "unknown" : false);
 });
 
 test("provider capability는 모델별 effort와 permission mode의 불확실성을 보존한다", () => {
@@ -165,7 +169,7 @@ test("stream-json envelope 안의 Planner 텍스트를 계획으로 복원한다
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("review maxRounds 재작업과 quota exhausted 대기를 상태 머신으로 연결한다", async () => {
+test("review maxReworks 재작업과 quota exhausted 대기를 상태 머신으로 연결한다", async () => {
   const root = mkdtempSync(join(tmpdir(), "bm-test-"));
   let reviews = 0; let executions = 0;
   async function* events(text) { yield { type: "started" }; yield { type: "output", data: text }; yield { type: "completed" }; }
@@ -175,7 +179,7 @@ test("review maxRounds 재작업과 quota exhausted 대기를 상태 머신으�
     claude: { run: async function* () { executions += 1; yield* events("실행 완료"); } },
   };
   try {
-    const run = createOrchestration({ goal: "재작업", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: true, maxRounds: 2 } }, root);
+    const run = createOrchestration({ goal: "재작업", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: true, maxReworks: 1 } }, root);
     const result = await executeOrchestration(run.id, { root, adapters });
     assert.equal(result.status, "COMPLETED");
     assert.equal(result.reviewRound, 2);
@@ -372,7 +376,7 @@ test("Claude PostToolUse hook은 축약 응답과 복구 참조를 반환한다"
     const result = spawnSync(process.execPath, [join(process.cwd(), "scripts/native-hook.mjs"), "claude", "PostToolUse"], { cwd: root, input: JSON.stringify(payload), encoding: "utf8" });
     assert.equal(result.status, 0);
     const output = JSON.parse(result.stdout);
-    assert.match(output.hookSpecificOutput.updatedToolOutput, /BM recovery: sha256:/);
+    assert.match(output.hookSpecificOutput.updatedToolOutput, /\[BM 원문: .+[a-f0-9]{64}\]/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

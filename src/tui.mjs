@@ -1,7 +1,8 @@
 import readline from "node:readline/promises";
 import { emitKeypressEvents } from "node:readline";
 import { stdin as input, stdout as output } from "node:process";
-import { loadConfig, readScopedConfig, writeConfig, DEFAULT_CONFIG } from "./config.mjs";
+import { basename } from "node:path";
+import { loadConfig, projectRoot, readScopedConfig, resolveConfigLanguage, writeConfig, DEFAULT_CONFIG } from "./config.mjs";
 import { detectProviders } from "./providers.mjs";
 
 const markPattern = /\p{Mark}/u;
@@ -58,7 +59,7 @@ function modeDetail(value, language) {
   return list[Number(value)] || list[3];
 }
 function languageDetail(value, language) {
-  if (value === "auto") return language === "ko" ? "환경 변수(LANG)로 한국어/영어를 자동 감지합니다.\n감지 실패 시 영어로 표시됩니다." : "Detects Korean or English from the LANG environment variable.\nFalls back to English when detection fails.";
+  if (value === "auto") return language === "ko" ? "LANG 환경 변수, 없으면 OS 언어로 한국어/영어를 고릅니다." : "Uses LANG when set, otherwise the OS language.";
   if (value === "ko") return language === "ko" ? "화면 전체를 한국어로 표시합니다." : "Shows all labels in Korean.";
   return language === "ko" ? "화면 전체를 영어로 표시합니다." : "Shows all labels in English.";
 }
@@ -82,7 +83,7 @@ function providerDetail(id, providers, language) {
   const provider = providers.find((item) => item.id === id);
   if (!provider) return language === "ko" ? "provider가 선택되지 않았습니다." : "No provider is selected.";
   const installed = provider.installed ? (language === "ko" ? "설치됨" : "installed") : (language === "ko" ? "미설치" : "not installed");
-  const auth = provider.authenticated ? (language === "ko" ? "인증 흔적 있음" : "auth hint") : (language === "ko" ? "인증 흔적 없음" : "no auth hint");
+  const auth = provider.authenticated === null ? (language === "ko" ? "인증 확인 필요" : "auth unknown") : provider.authenticated ? (language === "ko" ? "인증 흔적 있음" : "auth hint") : (language === "ko" ? "인증 흔적 없음" : "no auth hint");
   const runnable = provider.runnable === true ? (language === "ko" ? "실행 가능" : "runnable") : provider.runnable === false ? (language === "ko" ? "실행 불가" : "not runnable") : (language === "ko" ? "실행 여부 미확인" : "runnable unknown");
   const reason = provider.reason ? `\n${provider.reason}` : provider.status === "unsupported" ? (language === "ko" ? "\nCLI 또는 capability가 지원되지 않습니다." : "\nCLI or capability is unsupported.") : "";
   return `${installed} · ${auth} · ${runnable}${reason}`;
@@ -106,20 +107,20 @@ function modelLines(providers, draft, language) {
 }
 const MODEL_CATALOG = {
   claude: [
-    { id: "claude-opus-5-5", ko: "일상적인 복잡한 작업에 적합 (기본 추천).", en: "For complex work and everyday tasks (default)." },
-    { id: "claude-sonnet-5-5", ko: "간단한 작업에 가장 효율적.", en: "Most efficient for simpler tasks." },
+    { id: "claude-opus-5-6", ko: "일상적인 복잡한 작업에 적합 (기본 추천).", en: "For complex work and everyday tasks (default)." },
+    { id: "claude-sonnet-5-6", ko: "간단한 작업에 가장 효율적.", en: "Most efficient for simpler tasks." },
     { id: "claude-fable-5-2", ko: "가장 어려운 도전 과제에.", en: "For your toughest challenges." },
     { id: "claude-haiku-5-5", ko: "가장 빠른 응답.", en: "Fastest for quick answers." },
-    { id: "claude-sonnet-5", ko: "일상 작업에 효율적 (현재 세션).", en: "Efficient for routine tasks (current)." },
-    { id: "claude-fable-5-1", ko: "가장 어렵고 오래 걸리는 작업에 적합.", en: "Most capable for your hardest and longest-running tasks." },
+    { id: "claude-opus-5-5", ko: "일상적인 복잡한 작업에 적합 (이전 세대).", en: "Best for everyday, complex tasks (previous generation)." },
+    { id: "claude-sonnet-5-5", ko: "간단한 작업에 효율적 (이전 세대).", en: "Efficient for simpler tasks (previous generation)." },
+    { id: "claude-fable-5-1", ko: "가장 어렵고 오래 걸리는 작업에 적합 (이전 세대).", en: "Most capable for your hardest and longest-running tasks (previous generation)." },
     { id: "claude-haiku-4-5", ko: "가장 빠른 응답 (이전 세대).", en: "Fastest for quick answers (previous generation)." },
+    { id: "claude-sonnet-5", ko: "일상 작업에 효율적 (이전 세대).", en: "Efficient for routine tasks (previous generation)." },
     { id: "claude-opus-5", ko: "일상적인 복잡한 작업에 적합 (이전 세대).", en: "Best for everyday, complex tasks (previous generation)." },
     { id: "claude-fable-5", ko: "가장 어렵고 오래 걸리는 작업에 적합 (이전 세대).", en: "Most capable for your hardest and longest-running tasks (previous generation)." },
     { id: "claude-opus-4-8", ko: "일상적인 복잡한 작업에 적합 (이전 세대).", en: "Best for everyday, complex tasks (previous generation)." },
     { id: "claude-opus-4-7", ko: "일상적인 복잡한 작업에 적합 (이전 세대).", en: "Best for everyday, complex tasks (previous generation)." },
-    { id: "claude-opus-4-6", ko: "일상적인 복잡한 작업에 적합 (이전 세대).", en: "Best for everyday, complex tasks (previous generation)." },
-    { id: "claude-sonnet-4-6", ko: "일상 작업에 효율적 (이전 세대).", en: "Efficient for routine tasks (previous generation)." },
-  ],
+    { id: "claude-opus-4-6", ko: "일상적인 복잡한 작업에 적합 (이전 세대).", en: "Best for everyday, complex tasks (previous generation)." },  ],
   codex: [
     { id: "gpt-6.2-sol", ko: "빠르고 코딩·일상 작업에 기본으로 쓰는 모델.", en: "Fast, go-to model for coding and everyday work." },
     { id: "gpt-6.2-astra", ko: "복잡한 코딩·전문 작업에 가장 강력한 모델.", en: "Our most capable model for complex coding and professional work." },
@@ -168,10 +169,14 @@ const RECOMMENDED = {
   "orchestration.mode": DEFAULT_CONFIG.orchestrator.mode,
   "fallback.enabled": DEFAULT_CONFIG.orchestrator.fallback.enabled,
   "review.enabled": DEFAULT_CONFIG.orchestrator.review.enabled,
-  "review.maxRounds": DEFAULT_CONFIG.orchestrator.review.maxRounds,
+  "review.maxReworks": DEFAULT_CONFIG.orchestrator.review.maxReworks,
   "resume.enabled": DEFAULT_CONFIG.resume.enabled,
   "retry.enabled": DEFAULT_CONFIG.retry.enabled,
   "context.enabled": DEFAULT_CONFIG.context.enabled,
+  "context.conciseAnswers": DEFAULT_CONFIG.context.conciseAnswers,
+  "context.conciseStyle": DEFAULT_CONFIG.context.conciseStyle,
+  "context.maxReadKiB": DEFAULT_CONFIG.context.maxReadKiB,
+  "context.maxReadLines": DEFAULT_CONFIG.context.maxReadLines,
 };
 function recommendedFor(field, providers) {
   if (field.key === "brain.provider" || field.key === "muscle.provider") return providers.find((item) => item.runnable === true)?.id;
@@ -187,13 +192,15 @@ function draftValue(draft, key) {
   return draft[parts[0]]?.[parts[1]];
 }
 
-export async function runTui() {
+export async function runTui({ host = null } = {}) {
   const config = loadConfig();
-  const resolveLanguage = (value) => value === "auto" ? (process.env.LANG?.toLowerCase().startsWith("ko") ? "ko" : "en") : value;
+  // host를 지정하면 그 CLI의 orchestrator.hosts.<host> 설정만 편집한다.
+  if (host) for (const role of ["brain", "muscle"]) config.orchestrator[role] = { effort: null, ...config.orchestrator.hosts[host]?.[role], provider: host };
+  const resolveLanguage = (value) => resolveConfigLanguage({ language: value });
   let language = resolveLanguage(config.language);
   const buildText = () => language === "ko"
-    ? { title: "Brain & Muscle 설정", project: "프로젝트", scope: "설정 범위: project", presets: "프리셋", choices: "설정 항목", selectValues: "값 선택", details: "상세 설명", promptSelect: "변경할 설정값을 선택하세요.", language: "언어", current: "현재 값", resume: "자동 재개", saved: "설정을 저장했습니다.", hint: "↑↓ 이동 · Enter 선택 · Tab 포커스 이동 · / 검색 · s 저장 · Esc/q 종료", search: "검색어", mode: "최적화 강도", orchestration: "실행 방식", brain: "Brain", muscle: "Muscle", fallback: "실패 대응", review: "검토·재개", context: "컨텍스트", enforced: "항상 적용", askOrchestration: "실행 방식(single/orchestrator/auto): ", askBrain: "Brain provider(codex/claude/agy): ", askMuscle: "Muscle provider(codex/claude/agy): ", askResume: "자동 재개를 켤까요? (y/n): " }
-    : { title: "Brain & Muscle settings", project: "Project", scope: "Scope: project", presets: "Presets", choices: "Settings", selectValues: "Select Values", details: "Details", promptSelect: "Select a setting value to change.", language: "Language", current: "Current", resume: "Auto resume", saved: "Settings saved.", hint: "↑↓ move · Enter select · Tab change focus · / search · s save · Esc/q exit", search: "Search", mode: "Optimization", orchestration: "Execution", brain: "Brain", muscle: "Muscle", fallback: "Failure handling", review: "Review & resume", context: "Context", enforced: "Always enforced", askOrchestration: "Execution mode (single/orchestrator/auto): ", askBrain: "Brain provider (codex/claude/agy): ", askMuscle: "Muscle provider (codex/claude/agy): ", askResume: "Enable auto resume? (y/n): " };
+    ? { title: "Brain & Muscle 설정", project: "프로젝트", scope: "설정 범위: project", presets: "프리셋", choices: "설정 항목", selectValues: "값 선택", details: "상세 설명", promptSelect: "변경할 설정값을 선택하세요.", language: "언어", current: "현재 값", resume: "자동 재개", unsaved: "저장하지 않은 변경이 있습니다. s 저장 · 한 번 더 누르면 버리고 종료", saved: "설정을 저장했습니다.", hint: "↑↓ 이동 · Enter 선택 · Tab 포커스 이동 · / 검색 · s 저장 · Esc/q 종료", search: "검색어", mode: "최적화 강도", orchestration: "실행 방식", brain: "Brain", muscle: "Muscle", fallback: "실패 대응", review: "검토·재개", context: "컨텍스트", enforced: "항상 적용", askOrchestration: "실행 방식(single/orchestrator/auto): ", askBrain: "Brain provider(codex/claude/agy): ", askMuscle: "Muscle provider(codex/claude/agy): ", askResume: "자동 재개를 켤까요? (y/n): " }
+    : { title: "Brain & Muscle settings", project: "Project", scope: "Scope: project", presets: "Presets", choices: "Settings", selectValues: "Select Values", details: "Details", promptSelect: "Select a setting value to change.", language: "Language", current: "Current", resume: "Auto resume", unsaved: "Unsaved changes. s to save · press again to discard and exit", saved: "Settings saved.", hint: "↑↓ move · Enter select · Tab change focus · / search · s save · Esc/q exit", search: "Search", mode: "Optimization", orchestration: "Execution", brain: "Brain", muscle: "Muscle", fallback: "Failure handling", review: "Review & resume", context: "Context", enforced: "Always enforced", askOrchestration: "Execution mode (single/orchestrator/auto): ", askBrain: "Brain provider (codex/claude/agy): ", askMuscle: "Muscle provider (codex/claude/agy): ", askResume: "Enable auto resume? (y/n): " };
   let text = buildText();
   const project = readScopedConfig("project");
   if (!input.isTTY || !output.isTTY) return runPromptTui(config, project, text);
@@ -213,24 +220,34 @@ export async function runTui() {
     fields = [
     { key: "language", category: text.language, label: text.language, get: () => draft.language, set: (value) => { draft.language = value; changed.add("language"); }, values: ["auto", "ko", "en"], description: language === "ko" ? "화면에 사용할 언어입니다. 선택 즉시 전체 문구에 적용되며, 다음 실행에도 유지하려면 저장하세요." : "Language used by the TUI. Changes apply immediately; save to keep it for the next launch.", detail: () => language === "ko" ? "auto는 Windows 환경의 언어를 감지합니다." : "auto detects the Windows environment language." },
     { key: "mode", category: text.mode, label: language === "ko" ? "최적화 강도" : "Optimization intensity", get: () => `${draft.mode} · ${modeName(draft.mode, language)}`, set: (value) => { draft.mode = Number(value); changed.add("mode"); }, type: "number", values: [1, 2, 3, 4, 5], description: language === "ko" ? "모델 번호가 아니라 작업에 허용하는 라우팅 정책입니다." : "A routing policy, not a model number.", detail: () => `1 ultra-low · 2 low · 3 balanced · 4 high · 5 ultra-high\n${language === "ko" ? "현재 3은 balanced 정책입니다." : "3 currently means balanced."}` },
-    { key: "orchestration.mode", category: text.orchestration, label: language === "ko" ? "실행 흐름" : "Execution flow", get: () => orchestrationName(draft.orchestrator.mode, language), set: (value) => { draft.orchestrator.mode = value; changed.add("orchestration.mode"); }, values: ["single", "orchestrator", "auto"], description: language === "ko" ? "작업을 한 번에 처리할지 Brain/Muscle로 나눌지 결정합니다." : "Decides whether work is single-pass or split into roles.", detail: () => orchestrationDetail(draft.orchestrator.mode, language) },
+    { key: "orchestration.mode", category: text.orchestration, label: language === "ko" ? "실행 흐름" : "Execution flow", get: () => orchestrationName(draft.orchestrator.mode, language), set: (value) => { draft.orchestrator.mode = value; changed.add("orchestration.mode"); }, values: ["single", "orchestrator", "auto"], description: language === "ko" ? "선호하는 방식을 기록합니다. 자동으로 전환하지는 않으며, 역할 분리는 /bm:orchestrate로 실행합니다." : "Records your preference. It does not switch automatically; run /bm:orchestrate to split roles.", detail: () => orchestrationDetail(draft.orchestrator.mode, language) },
     { key: "brain.provider", category: text.brain, label: language === "ko" ? "계획·검토 담당" : "Planning & review", get: () => providerLabel(draft.orchestrator.brain.provider, providers, language), set: (value) => { draft.orchestrator.brain.provider = value; changed.add("brain.provider"); }, values: providerIds, description: language === "ko" ? "계획을 만들고 실행 결과를 검토하는 provider입니다." : "Provider used for planning and review.", detail: () => providerDetail(draft.orchestrator.brain.provider, providers, language) },
     { key: "brain.model", category: text.brain, label: language === "ko" ? "Brain 모델" : "Brain model", get: () => draft.orchestrator.brain.model || (language === "ko" ? "미지정·세션 미확인" : "unset · session unknown"), set: (value) => { draft.orchestrator.brain.model = value || null; changed.add("brain.model"); }, type: "text", description: language === "ko" ? "검증된 세션에서 사용할 모델 ID입니다." : "Model ID used by the verified session.", detail: () => language === "ko" ? "실제 모델 목록이 확인되지 않으면 예시와 현재 설정을 구분해 표시합니다." : "When the actual model list is unknown, examples are separated from the current setting." },
     { key: "brain.effort", category: text.brain, label: language === "ko" ? "Brain 추론 노력" : "Brain effort", get: () => draft.orchestrator.brain.effort || (language === "ko" ? "미지정" : "unset"), set: (value) => { draft.orchestrator.brain.effort = value || null; changed.add("brain.effort"); }, type: "text", description: language === "ko" ? "Brain의 추론 노력 수준입니다." : "Reasoning effort for Brain.", detail: () => language === "ko" ? "provider가 허용하는 값만 사용해야 하며, 미확인 값은 추측하지 않습니다." : "Use only values accepted by the provider; unknown values are not guessed." },
     { key: "muscle.provider", category: text.muscle, label: language === "ko" ? "파일 변경 담당" : "File-change executor", get: () => providerLabel(draft.orchestrator.muscle.provider, providers, language), set: (value) => { draft.orchestrator.muscle.provider = value; changed.add("muscle.provider"); }, values: providerIds, description: language === "ko" ? "계획을 실제 작업으로 실행하는 provider입니다." : "Provider that executes the plan.", detail: () => providerDetail(draft.orchestrator.muscle.provider, providers, language) },
     { key: "muscle.model", category: text.muscle, label: language === "ko" ? "Muscle 모델" : "Muscle model", get: () => draft.orchestrator.muscle.model || (language === "ko" ? "미지정·세션 미확인" : "unset · session unknown"), set: (value) => { draft.orchestrator.muscle.model = value || null; changed.add("muscle.model"); }, type: "text", description: language === "ko" ? "실행에 사용할 모델 ID입니다." : "Model ID used for execution.", detail: () => language === "ko" ? "현재 설정과 실제 provider 모델 목록은 별도로 표시합니다." : "The current setting and actual provider model list are shown separately." },
     { key: "muscle.effort", category: text.muscle, label: language === "ko" ? "Muscle 추론 노력" : "Muscle effort", get: () => draft.orchestrator.muscle.effort || (language === "ko" ? "미지정" : "unset"), set: (value) => { draft.orchestrator.muscle.effort = value || null; changed.add("muscle.effort"); }, type: "text", description: language === "ko" ? "Muscle의 추론 노력 수준입니다." : "Reasoning effort for Muscle.", detail: () => language === "ko" ? "provider별 허용 범위가 다를 수 있습니다." : "Accepted ranges may differ by provider." },
-    { key: "fallback.enabled", category: text.fallback, label: language === "ko" ? "Fallback 사용" : "Enable fallback", get: () => onOff(draft.orchestrator.fallback.enabled, language), set: (value) => { draft.orchestrator.fallback.enabled = value; changed.add("fallback.enabled"); }, type: "boolean", description: language === "ko" ? "확인된 quota 소진 등에서 후보 provider로 전환합니다." : "Switches to a candidate provider after confirmed quota failure.", detail: () => language === "ko" ? `현재 ${draft.orchestrator.fallback.enabled ? "켜짐" : "꺼짐"}. 실패 원인이 unknown이면 자동 전환하지 않습니다.` : `Currently ${draft.orchestrator.fallback.enabled ? "ON" : "OFF"}. Unknown failures do not trigger fallback.` },
-    { key: "review.enabled", category: text.review, label: language === "ko" ? "결과 검토" : "Review result", get: () => onOff(draft.orchestrator.review.enabled, language), set: (value) => { draft.orchestrator.review.enabled = value; changed.add("review.enabled"); }, type: "boolean", description: language === "ko" ? "실행 결과를 Brain이 다시 확인합니다." : "Brain checks the execution result again.", detail: () => `max rounds: ${draft.orchestrator.review.maxRounds}` },
-    { key: "review.maxRounds", category: text.review, label: language === "ko" ? "최대 검토 횟수" : "Maximum review rounds", get: () => draft.orchestrator.review.maxRounds, set: (value) => { draft.orchestrator.review.maxRounds = Number(value); changed.add("review.maxRounds"); }, type: "number", values: [0, 1, 2, 3, 4, 5], description: language === "ko" ? "검토 실패 후 다시 실행할 수 있는 최대 횟수입니다." : "Maximum re-execution rounds after review failure.", detail: () => language === "ko" ? "횟수에 도달하면 자동 반복 대신 사용자 확인으로 멈춥니다." : "The run stops for user input when the limit is reached." },
+    { key: "fallback.enabled", category: text.fallback, label: language === "ko" ? "Fallback 사용" : "Enable fallback", get: () => onOff(draft.orchestrator.fallback.enabled, language), set: (value) => { draft.orchestrator.fallback.enabled = value; changed.add("fallback.enabled"); }, type: "boolean", description: language === "ko" ? "quota 소진이 확인되면 설정한 후보 모델로 이어서 실행합니다." : "Continues with a configured candidate model after confirmed quota exhaustion.", detail: () => language === "ko" ? `현재 ${draft.orchestrator.fallback.enabled ? "켜짐" : "꺼짐"}. 후보는 orchestrator.fallback.brain/muscle에 [{"model":"..."}]로 지정합니다. 후보가 없으면 전환하지 않습니다.` : `Currently ${draft.orchestrator.fallback.enabled ? "ON" : "OFF"}. Set candidates in orchestrator.fallback.brain/muscle as [{"model":"..."}]. Nothing happens without candidates.` },
+    { key: "review.enabled", category: text.review, label: language === "ko" ? "결과 검토" : "Review result", get: () => onOff(draft.orchestrator.review.enabled, language), set: (value) => { draft.orchestrator.review.enabled = value; changed.add("review.enabled"); }, type: "boolean", description: language === "ko" ? "실행 결과를 Brain이 다시 확인합니다." : "Brain checks the execution result again.", detail: () => `${language === "ko" ? "재구현" : "re-implementations"}: ${draft.orchestrator.review.maxReworks}` },
+    { key: "review.maxReworks", category: text.review, label: language === "ko" ? "재구현 횟수" : "Re-implementations", get: () => draft.orchestrator.review.maxReworks, set: (value) => { draft.orchestrator.review.maxReworks = Number(value); changed.add("review.maxReworks"); }, type: "number", values: [0, 1, 2, 3, 4], description: language === "ko" ? "검토가 FAIL일 때 다시 구현하는 최대 횟수입니다." : "Maximum re-implementations after a failed review.", detail: () => language === "ko" ? "다 쓰고도 FAIL이면 NEEDS_USER로 멈춥니다. 결과 검토가 꺼져 있으면 쓰지 않습니다." : "If it still fails, the run stops as NEEDS_USER. Unused when review is off." },
     { key: "resume.enabled", category: text.review, label: language === "ko" ? "자동 재개" : "Auto resume", get: () => onOff(draft.resume.enabled, language), set: (value) => { draft.resume.enabled = value; changed.add("resume.enabled"); }, type: "boolean", description: language === "ko" ? "검증된 범위에서 대기 작업을 다시 시도합니다." : "Retries waiting work within verified boundaries.", detail: () => language === "ko" ? "닫힌 세션을 부활시키거나 미확인 quota를 추측하지 않습니다." : "It does not resurrect closed sessions or guess unknown quotas." },
-    { key: "retry.enabled", category: text.fallback, label: language === "ko" ? "일시 오류 재시도" : "Retry transient errors", get: () => onOff(draft.retry.enabled, language), set: (value) => { draft.retry.enabled = value; changed.add("retry.enabled"); }, type: "boolean", description: language === "ko" ? "일시적인 연결·quota 오류를 다시 시도합니다." : "Retries transient connection or quota errors.", detail: () => language === "ko" ? "실패 원인이 영구적이면 재시도하지 않습니다." : "Permanent failures are not retried." },
+    { key: "retry.enabled", category: text.fallback, label: language === "ko" ? "일시 오류 재시도" : "Retry transient errors", get: () => onOff(draft.retry.enabled, language), set: (value) => { draft.retry.enabled = value; changed.add("retry.enabled"); }, type: "boolean", description: language === "ko" ? "계획·검토 단계의 일시적인 연결 오류를 다시 시도합니다." : "Retries transient connection errors in the planning and review steps.", detail: () => language === "ko" ? "파일을 고치는 구현 단계는 다시 시도하지 않습니다. 횟수는 resume.max_retries를 따릅니다." : "The implementation step is never retried. The limit is resume.max_retries." },
     { key: "context.enabled", category: text.context, label: language === "ko" ? "컨텍스트 압축" : "Context compression", get: () => onOff(draft.context.enabled, language), set: (value) => { draft.context.enabled = value; changed.add("context.enabled"); }, type: "boolean", description: language === "ko" ? "반복·불필요한 컨텍스트를 줄이는 정책입니다." : "Reduces repeated or unnecessary context.", detail: () => language === "ko" ? "원문 보존 정책은 별도로 유지됩니다." : "Original preservation remains a separate policy." },
+    { key: "context.conciseAnswers", category: text.context, label: language === "ko" ? "답변 압축" : "Concise answers", get: () => onOff(draft.context.conciseAnswers, language), set: (value) => { draft.context.conciseAnswers = value; changed.add("context.conciseAnswers"); }, type: "boolean", description: language === "ko" ? "인사말·예고·마무리 요약 없이 짧게 답하게 합니다." : "Asks the model to skip filler and answer briefly.", detail: () => language === "ko" ? "다음에 시작하는 세션부터 적용됩니다. 코드·오류·경고는 그대로 둡니다." : "Applies from the next session. Code, errors and warnings stay verbatim." },
+    { key: "context.conciseStyle", category: text.context, label: language === "ko" ? "답변 압축 강도" : "Concise style", get: () => draft.context.conciseStyle || "concise", set: (value) => { draft.context.conciseStyle = value; changed.add("context.conciseStyle"); }, values: ["off", "terse", "concise", "ultra"], description: language === "ko" ? "답변 압축 지시의 강도입니다. 언어 설정(ko/en/auto)에 맞게 생성됩니다." : "Intensity of concise response instructions, localized by language setting.", detail: () => language === "ko" ? "off 끔 · terse 완만 · concise 기본 · ultra 최소 단문. context.concisePrompt가 있으면 사용자 문구가 우선됩니다." : "off disables · terse mild · concise default · ultra minimal. context.concisePrompt overrides when set." },
+    { key: "context.maxReadKiB", category: text.context, label: language === "ko" ? "큰 파일 읽기 차단(KiB)" : "Large read limit (KiB)", get: () => draft.context.maxReadKiB, set: (value) => { draft.context.maxReadKiB = Number(value) || 0; changed.add("context.maxReadKiB"); }, type: "number", values: [0, 20, 40, 80, 160], description: language === "ko" ? "이 크기를 넘는 파일은 통째로 읽지 못하게 합니다. 0은 끄기입니다." : "Blocks whole-file reads above this size. 0 turns it off.", detail: () => language === "ko" ? "PreToolUse가 전달되는 host(Claude Code·Codex)에서 동작합니다. 예외 확장자는 context.readIgnoreExtensions로 설정합니다." : "Runs on hosts that send PreToolUse (Claude Code, Codex). Configure exceptions via context.readIgnoreExtensions." },
+    { key: "context.maxReadLines", category: text.context, label: language === "ko" ? "구간 읽기 최대 줄 수" : "Max read lines", get: () => draft.context.maxReadLines, set: (value) => { draft.context.maxReadLines = Number(value) || 0; changed.add("context.maxReadLines"); }, type: "number", values: [0, 200, 400, 800, 1600], description: language === "ko" ? "큰 파일에서 limit만으로 과도하게 읽는 것을 막습니다. 0은 제한 없음." : "Prevents bypassing large-read guards with huge limit values. 0 disables.", detail: () => language === "ko" ? "큰 파일 읽기 한도(maxReadKiB)와 함께 동작합니다." : "Applies together with maxReadKiB." },
     { key: "guardrails", category: text.enforced, label: language === "ko" ? "보안 경계" : "Security boundaries", get: () => language === "ko" ? "항상 적용" : "Always on", readonly: true, description: language === "ko" ? "샌드박스, 승인 저장 위치, 자격 증명 폴더 거부 같은 보호 규칙입니다." : "Protection rules such as sandboxing, external approval storage, and credential-folder refusal.", detail: () => language === "ko" ? "이 화면의 프리셋이나 provider 선택으로 해제되지 않습니다." : "Presets and provider choices cannot disable these rules." },
     ];
+    if (host) {
+      presetDefinitions = [];
+      fields = fields.filter((field) => /^(language|brain\.(model|effort)|muscle\.(model|effort)|review\.(enabled|maxReworks)|context\.(conciseAnswers|conciseStyle|maxReadKiB|maxReadLines))$/.test(field.key));
+    }
   };
   rebuild();
-  let selected = 0; let valueSelected = 0; let preset = 0; let search = ""; let busy = false; let done = false; let panel = "settings";
+  let selected = 0; let valueSelected = 0; let preset = 0; let search = ""; let busy = false; let panel = "settings"; let notice = ""; let saved = false;
+  let finish; const finished = new Promise((resolve) => { finish = resolve; });
+  const projectName = basename(projectRoot());
   const visible = () => fields.filter((field) => !search || field.label.toLowerCase().includes(search.toLowerCase()) || field.key.toLowerCase().includes(search.toLowerCase()));
   const optionsFor = (field) => {
     if (!field) return [];
@@ -266,17 +283,18 @@ export async function runTui() {
     return [{ value: "__edit__", label: language === "ko" ? "직접 입력..." : "Edit manually...", description: field.description }];
   };
   const render = () => {
-    output.write("\x1b[2J\x1b[H");
+    // 한 번에 써서 깜박임을 줄인다. 줄 끝과 화면 아래의 이전 내용은 지운다.
+    const frame = []; const print = (line) => frame.push(line.replace(/[\x00-\x1f\x7f-\x9f]/g, " "));
     const shown = visible(); if (selected >= shown.length) selected = Math.max(0, shown.length - 1);
     const maxWidth = terminalWidth(output.columns);
-    const narrow = maxWidth < 110; const current = shown[selected];
-    console.log(clipToWidth(`${text.title}  ·  ${text.project}: brain-muscle  ·  ${text.scope}`, maxWidth));
-    console.log(clipToWidth(`${text.presets}  ←/→ preview · p apply`, maxWidth));
-    console.log(clipToWidth(presetDefinitions.map((item, index) => `${index === preset ? "[✓ " : "[  "}${item.label}]`).join("  "), maxWidth));
-    if (search) console.log(clipToWidth(`${text.search}: ${search}`, maxWidth));
-    console.log("");
-    console.log(clipToWidth(`${text.choices}${" ".repeat(Math.max(1, Math.min(45, maxWidth - 24)))}${text.details}`, maxWidth));
-    console.log(clipToWidth("─".repeat(maxWidth), maxWidth));
+    const screenHeight = output.rows || 24;
+    const narrow = maxWidth < 110 || screenHeight < 16; const current = shown[selected];
+    print(clipToWidth(`${text.title}  ·  ${text.project}: ${projectName}${host ? ` (${host})` : ""}  ·  ${text.scope}`, maxWidth));
+    if (presetDefinitions.length) {
+      print(clipToWidth(`${text.presets}  ←/→ preview · p apply`, maxWidth));
+      print(clipToWidth(presetDefinitions.map((item, index) => `${index === preset ? "[✓ " : "[  "}${item.label}]`).join("  "), maxWidth));
+    }
+    if (search) print(clipToWidth(`${text.search}: ${search} (${shown.length})`, maxWidth));
     const leftWidth = narrow ? maxWidth : Math.floor(maxWidth * 0.43); const rightWidth = narrow ? maxWidth : maxWidth - leftWidth - 3;
     const categoryIcon = (category) => category === text.language ? "🌐"
       : category === text.mode ? "⚙️"
@@ -292,9 +310,10 @@ export async function runTui() {
     shown.forEach((field, index) => {
       if (field.category !== lastCategory) { rows.push(`${categoryIcon(field.category)} ${field.category}`); lastCategory = field.category; }
       const cursor = panel === "settings" && index === selected ? "❯" : " ";
-      rows.push(`${cursor}   ${String(index + 1).padStart(2)}. ${field.label}: ${field.get()}`);
+      rows.push(`${cursor} ${field.label}: ${field.get()}`);
       if (index === selected) selectedRow = rows.length - 1;
     });
+    if (!rows.length) rows.push(language === "ko" ? "검색 결과 없음" : "No matching settings");
     const options = optionsFor(current);
     const selectedOption = options[valueSelected] || options[0];
     const values = panel === "values" ? options.map((option, index) => `${index === valueSelected ? "❯" : " "} ${option.label}`) : [text.promptSelect];
@@ -307,18 +326,30 @@ export async function runTui() {
       ...wrap(current.description),
       ...(panel === "values" && selectedOption && selectedOption.description && selectedOption.description !== current.description ? ["", ...wrap(selectedOption.description)] : []),
     ] : [];
-    const headerRows = 7 + (search ? 1 : 0);
-    const visibleHeight = narrow ? rows.length : Math.max(5, (output.rows || 24) - headerRows - 3);
-    let scrollStart = 0;
-    if (rows.length > visibleHeight) scrollStart = Math.min(Math.max(0, selectedRow - Math.floor(visibleHeight / 2)), rows.length - visibleHeight);
-    const settings = rows.slice(scrollStart, scrollStart + visibleHeight);
-    const leftBoxes = boxLines(text.choices, settings, leftWidth, visibleHeight);
-    const settingsBox = boxLines(panel === "values" ? text.selectValues : text.selectValues, values, rightWidth);
-    const detailHeight = Math.max(0, leftBoxes.length - settingsBox.length - 3);
-    const rightBox = [...settingsBox, "", ...boxLines(text.details, detail, rightWidth, detailHeight)];
-    if (narrow) { leftBoxes.forEach((line) => console.log(clipToWidth(line, leftWidth))); console.log(""); rightBox.forEach((line) => console.log(clipToWidth(line, rightWidth))); }
-    else { const rows = Math.max(leftBoxes.length, rightBox.length); for (let index = 0; index < rows; index += 1) console.log(`${fitWidth(leftBoxes[index] || "", leftWidth)} │ ${fitWidth(rightBox[index] || "", rightWidth)}`); }
-    console.log(clipToWidth(`${text.hint}`, maxWidth));
+    const footer = narrow ? wrapText(notice || text.hint, maxWidth) : [notice || text.hint];
+    const footerLines = footer.slice(0, Math.max(1, screenHeight - frame.length - 3));
+    const bodyHeight = Math.max(1, screenHeight - frame.length - footerLines.length - 2);
+    const windowOf = (items, index, height) => {
+      const start = Math.min(Math.max(0, index - Math.floor(height / 2)), Math.max(0, items.length - height));
+      return items.slice(start, start + height);
+    };
+    if (narrow) {
+      const choosing = panel === "values";
+      const description = choosing ? selectedOption?.description : current?.description;
+      const listHeight = Math.max(1, bodyHeight - (description && bodyHeight > 3 ? 1 : 0));
+      const items = choosing ? values : rows;
+      boxLines(choosing ? text.selectValues : text.choices, windowOf(items, choosing ? valueSelected : selectedRow, listHeight), leftWidth).forEach(print);
+      if (description && bodyHeight > 3) print(clipToWidth(description, maxWidth));
+    } else {
+      const left = boxLines(text.choices, windowOf(rows, selectedRow, bodyHeight), leftWidth, bodyHeight);
+      const valueHeight = Math.min(values.length, Math.max(1, bodyHeight - 5));
+      const settingsBox = boxLines(text.selectValues, windowOf(values, valueSelected, valueHeight), rightWidth);
+      const detailHeight = Math.max(0, left.length - settingsBox.length - 3);
+      const right = [...settingsBox, "", ...boxLines(text.details, detail, rightWidth, detailHeight)];
+      for (let index = 0; index < left.length; index += 1) print(`${fitWidth(left[index], leftWidth)} │ ${fitWidth(right[index] || "", rightWidth)}`);
+    }
+    footerLines.forEach((line) => print(clipToWidth(line, maxWidth)));
+    output.write(`\x1b[H${frame.map((line) => `${line}\x1b[K`).join("\n")}\x1b[J`);
   };
   const promptEdit = async (field) => {
     input.off("keypress", onKey);
@@ -328,15 +359,24 @@ export async function runTui() {
     try { value = await rl.question(`${field.label} [${field.get()}]: `); }
     catch (error) { if (error?.code !== "ABORT_ERR") throw error; }
     finally { rl.close(); input.resume(); input.setRawMode(true); input.on("keypress", onKey); }
-    if (value.trim()) field.set(field.type === "number" ? value.trim() : value.trim());
+    if (value.trim()) field.set(value.trim());
     render();
   };
-  const save = () => { writeConfig(projectFromDraft(draft, project, changed)); done = true; console.log(`\n${text.saved}`); };
+  const save = () => {
+    try { writeConfig(projectFromDraft(draft, project, changed, host)); saved = true; finish(); }
+    catch (error) { notice = error.message; render(); }
+  };
+  // 저장하지 않은 변경이 있으면 한 번 더 눌러야 종료한다.
+  const quit = () => { if (!changed.size || notice === text.unsaved) return finish(); notice = text.unsaved; render(); };
   const onKey = async (value, key = {}) => {
-    if (busy || done) return;
-    if (key.ctrl && key.name === "c") { done = true; return; }
+    if (busy) return;
+    if (key.ctrl && key.name === "c") return finish();
+    const quitting = key.name === "escape" || String(value).toLowerCase() === "q";
+    if (!quitting) notice = "";
     const count = visible().length;
-    if (!count) return;
+    if (quitting && search) { search = ""; selected = 0; panel = "settings"; render(); return; }
+    if (typeof value === "string" && value.toLowerCase() === "s") { save(); return; }
+    if (!count && !quitting && value !== "/") return;
     if (key.name === "tab") { panel = panel === "settings" ? "values" : "settings"; render(); return; }
     if (key.name === "down" || key.name === "up") {
       if (panel === "values") {
@@ -344,14 +384,13 @@ export async function runTui() {
       } else selected = (selected + (key.name === "down" ? 1 : count - 1)) % count;
       render(); return;
     }
-    if (key.name === "left" || key.name === "right") { preset = (preset + (key.name === "right" ? 1 : presetDefinitions.length - 1)) % presetDefinitions.length; render(); return; }
+    if (presetDefinitions.length && (key.name === "left" || key.name === "right")) { preset = (preset + (key.name === "right" ? 1 : presetDefinitions.length - 1)) % presetDefinitions.length; render(); return; }
     if (value === "/") {
-      busy = true; input.off("keypress", onKey); input.setRawMode(false); input.pause(); const rl = readline.createInterface({ input, output }); search = await rl.question(`${text.search}: `); rl.close(); input.resume(); input.setRawMode(true); input.on("keypress", onKey); busy = false; selected = 0; render(); return;
+      busy = true; input.off("keypress", onKey); input.setRawMode(false); input.pause(); const rl = readline.createInterface({ input, output }); output.write("\n"); try { search = (await rl.question(`${text.search}: `)).trim(); } catch { search = ""; } rl.close(); input.resume(); input.setRawMode(true); input.on("keypress", onKey); busy = false; selected = 0; panel = "settings"; render(); return;
     }
-    if (typeof value === "string" && value.toLowerCase() === "s") { save(); return; }
-    if (typeof value === "string" && value.toLowerCase() === "p") { presetDefinitions[preset].apply(draft); for (const key of ["orchestration.mode", "fallback.enabled", "resume.enabled", "retry.enabled"]) changed.add(key); render(); return; }
-    if (key.name === "escape") { if (panel === "values") { panel = "settings"; render(); return; } done = true; return; }
-    if (typeof value === "string" && value.toLowerCase() === "q") { done = true; return; }
+    if (typeof value === "string" && value.toLowerCase() === "p" && presetDefinitions.length) { presetDefinitions[preset].apply(draft); for (const key of ["orchestration.mode", "fallback.enabled", "resume.enabled", "retry.enabled"]) changed.add(key); render(); return; }
+    if (key.name === "escape") { if (panel === "values") { panel = "settings"; render(); return; } quit(); return; }
+    if (typeof value === "string" && value.toLowerCase() === "q") { quit(); return; }
     if (key.name !== "return" && value !== " ") return;
     const field = visible()[selected]; if (!field) return;
     if (panel === "settings") { if (field.readonly) return; panel = "values"; const options = optionsFor(field); const currentValue = draftValue(draft, field.key); valueSelected = Math.max(0, options.findIndex((option) => option.value === currentValue)); render(); return; }
@@ -362,25 +401,31 @@ export async function runTui() {
     if (field.key === "language") { language = resolveLanguage(draft.language); rebuild(); }
     panel = "settings"; render();
   };
-  emitKeypressEvents(input); input.setRawMode(true); input.resume(); input.on("keypress", onKey); output.on("resize", render); render();
-  await new Promise((resolve) => { const timer = setInterval(() => { if (done) { clearInterval(timer); resolve(); } }, 25); });
-  input.off("keypress", onKey); output.off("resize", render); input.setRawMode(false); input.pause(); if (!done) save();
+  output.write("\x1b[2J"); emitKeypressEvents(input); input.setRawMode(true); input.resume(); input.on("keypress", onKey); output.on("resize", render); render();
+  await finished;
+  input.off("keypress", onKey); output.off("resize", render); input.setRawMode(false); input.pause();
+  console.log(saved ? `\n${text.saved}` : "");
 }
 
-function projectFromDraft(draft, project, changed) {
+function projectFromDraft(draft, project, changed, host) {
   const next = structuredClone(project);
   if (changed.has("language")) next.language = draft.language;
   if (changed.has("mode")) next.mode = draft.mode;
-  for (const key of ["orchestration.mode", "brain.provider", "brain.model", "brain.effort", "muscle.provider", "muscle.model", "muscle.effort", "fallback.enabled", "review.enabled", "review.maxRounds"]) {
+  for (const key of ["orchestration.mode", "brain.provider", "brain.model", "brain.effort", "muscle.provider", "muscle.model", "muscle.effort", "fallback.enabled", "review.enabled", "review.maxReworks"]) {
     if (!changed.has(key)) continue;
     const [section, field] = key.split(".");
     next.orchestrator ??= {};
+    if (host && (section === "brain" || section === "muscle")) {
+      next.orchestrator.hosts ??= {}; next.orchestrator.hosts[host] ??= {}; next.orchestrator.hosts[host][section] ??= {};
+      next.orchestrator.hosts[host][section][field] = draft.orchestrator[section][field];
+      continue;
+    }
     if (section === "orchestration") next.orchestrator.mode = draft.orchestrator.mode;
-    else { next.orchestrator[section] ??= {}; if (["fallback", "review"].includes(section)) next.orchestrator[section][field] = draft.orchestrator[section][field]; else next.orchestrator[section][field] = draft.orchestrator[section][field]; }
+    else { next.orchestrator[section] ??= {}; next.orchestrator[section][field] = draft.orchestrator[section][field]; }
   }
   if (changed.has("resume.enabled")) { next.resume ??= {}; next.resume.enabled = draft.resume.enabled; }
   if (changed.has("retry.enabled")) { next.retry ??= {}; next.retry.enabled = draft.retry.enabled; }
-  if (changed.has("context.enabled")) { next.context ??= {}; next.context.enabled = draft.context.enabled; }
+  for (const field of ["enabled", "conciseAnswers", "conciseStyle", "maxReadKiB", "maxReadLines"]) if (changed.has(`context.${field}`)) { next.context ??= {}; next.context[field] = draft.context[field]; }
   return next;
 }
 

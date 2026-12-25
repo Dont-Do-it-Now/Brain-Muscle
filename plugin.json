@@ -1,7 +1,7 @@
 {
   "name": "brain-muscle",
   "displayName": "Brain & Muscle",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Provider-aware local context and acceleration tools",
   "license": "Apache-2.0",
   "author": { "name": "Brain & Muscle" },

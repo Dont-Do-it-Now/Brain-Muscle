@@ -10,8 +10,9 @@
         "mode": { "enum": ["single", "orchestrator", "auto"] },
         "brain": { "$ref": "#/$defs/role" },
         "muscle": { "$ref": "#/$defs/role" },
-        "review": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "maxRounds": { "type": "integer", "minimum": 0 } } },
-        "fallback": { "type": "object" }
+        "review": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "maxReworks": { "type": "integer", "minimum": 0 } } },
+        "hosts": { "type": "object", "additionalProperties": { "type": "object", "properties": { "brain": { "$ref": "#/$defs/role" }, "muscle": { "$ref": "#/$defs/role" } } } },
+        "fallback": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "brain": { "type": "array", "items": { "$ref": "#/$defs/role" } }, "muscle": { "type": "array", "items": { "$ref": "#/$defs/role" } } } }
       }
     },
     "input_rewrite": { "type": "boolean" },
@@ -20,7 +21,39 @@
     "resume": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "scope": { "enum": ["task", "session"] }, "max_retries": { "type": "integer", "minimum": 0 } } },
     "retry": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "baseMs": { "type": "integer", "minimum": 0 }, "maxMs": { "type": "integer", "minimum": 0 }, "jitterMs": { "type": "integer", "minimum": 0 }, "graceMs": { "type": "integer", "minimum": 0 } } },
     "guardrails": { "type": "object", "properties": { "max_attempts": { "type": "integer", "minimum": 1 }, "max_parallel": { "type": "integer", "minimum": 1 }, "max_runtime_minutes": { "type": "integer", "minimum": 1 } } },
-    "context": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "preserve_original": { "type": "boolean" }, "max_json_bytes": { "type": "integer", "minimum": 1024 } } },
+    "context": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "preserve_original": { "type": "boolean" },
+        "max_json_bytes": { "type": "integer", "minimum": 1024 },
+        "conciseAnswers": { "type": "boolean" },
+        "conciseStyle": { "enum": ["off", "terse", "concise", "ultra"] },
+        "concisePrompt": { "type": ["string", "null"] },
+        "maxReadKiB": { "type": "integer", "minimum": 0 },
+        "maxReadLines": { "type": "integer", "minimum": 0 },
+        "readIgnoreExtensions": { "type": "array", "items": { "type": "string" } },
+        "dedupeReads": { "type": "boolean" },
+        "compression": {
+          "type": "object",
+          "properties": {
+            "maxChars": { "type": "integer", "minimum": 500 },
+            "minSavedBytes": { "type": "integer", "minimum": 0 },
+            "indexOriginal": { "type": "boolean" },
+            "filters": {
+              "type": "object",
+              "properties": {
+                "git": { "type": "boolean" },
+                "test": { "type": "boolean" },
+                "package": { "type": "boolean" },
+                "directory": { "type": "boolean" },
+                "search": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
     "contextOptimization": {
       "type": "object",
       "properties": {
@@ -33,7 +66,9 @@
           "properties": {
             "maxDbMiB": { "type": "integer", "minimum": 1 }, "maxSourceMiB": { "type": "integer", "minimum": 1 },
             "minFreeDiskMiB": { "type": "integer", "minimum": 0 }, "retentionDays": { "type": "integer", "minimum": 0 },
-            "completedRetentionDays": { "type": "integer", "minimum": 0 }, "maxCheckpointsPerSession": { "type": "integer", "minimum": 1 }
+            "completedRetentionDays": { "type": "integer", "minimum": 0 }, "maxCheckpointsPerSession": { "type": "integer", "minimum": 1 },
+            "statsRetentionDays": { "type": "integer", "minimum": 0 },
+            "recoveryRetentionDays": { "type": "integer", "minimum": 0, "description": "0이면 .bm/recovery의 원문을 자동으로 지우지 않는다." }
           }
         }
       }

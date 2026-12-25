@@ -1,75 +1,260 @@
-import { createHash } from "node:crypto";
+const PROTECTED = /(?:error|warning|failed|failure|exception|panic|traceback|stack trace|fatal|assert|conflict|diff --|@@ |^\s*(?:at |PS [^>]+>|[$>#✕✗✘×✖●]))/i;
+const TEST_SUMMARY = /^(?:#\s*(?:tests|pass|fail|cancelled|skipped|todo|duration_ms)\b|test result:|tests?:|test files?:|passed\b|failed\b|duration\b|total:|=\s*\d+\s+(?:passed|failed|error|skipped))/i;
+const GIT_NOISE = /^(?:\s*\(use "git .*\)|index [0-9a-f]+\.\.[0-9a-f]+(?:\s+\d+)?|warning:\s+in the working copy of .+, LF will be replaced by CRLF.*|The file will have its original line endings.*|no changes added to commit.*|nothing added to commit but untracked files present.*)$/i;
+const GIT_TRAILER = /^(?:signed-off-by|co-authored-by|reviewed-by|acked-by|tested-by):/i;
+const TEST_PASS = /^(?:(?:pass|passed|ok)\b|✓|✔|√|test\s+\d+(?:\s|$)|PASS\s+\S+)|^test .+ \.\.\. ok$|\sPASSED(?:\s+\[\s*\d+%\])?$/i;
+const TEST_PROGRESS = /^(?:\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\-]\s+|\s*\.{5,}\s*$|.*\(\d+\s*ms\)\s*$|^\s*Running\s+\d+\s+tests?\b)/i;
+const PACKAGE_NOISE = /^(?:added|changed|removed|downloaded|downloading|progress|fetching|audited|resolving|resolved|unpacking|collecting|using cached|requirement already satisfied|compiling|checking|up to date|looking in indexes|prepared|installed)\b/i;
 
-const PROTECTED = /(?:error|warning|failed|failure|exception|panic|traceback|stack trace|fatal|assert|diff --|@@ |^\s*(?:at |PS [^>]+>|[$>#]))/i;
+// 목록 뒤쪽을 버리는 필터라, 모든 구간이 목록 명령일 때만 적용한다. 'ls; cat a'의 cat 출력은 목록이 아니다.
+function isDirectoryListing(command) {
+  const segments = command.split(/[;\n]|&&|\|\|/).map((part) => part.trim())
+    .filter((part) => part && !/^(?:cd|pushd|popd|Set-Location)\b/i.test(part));
+  return segments.length > 0 && segments.every((part) => /^(?:dir|ls|find|tree|Get-ChildItem|gci)(?![\w-])/i.test(part)
+    && !/\bxargs\b|\s-exec|\bForEach-Object\b|\|\s*%|\b(?:cat|Get-Content|gc)\b/i.test(part));
+}
+
 const PROCESSORS = [
-  { name: "git", pattern: /\bgit\s+(?:log|status|diff|show)\b/i },
-  { name: "test", pattern: /\b(?:npm|pnpm|yarn|cargo|dotnet|pytest|vitest|jest)\s+(?:test|run\s+test|build)\b/i },
-  { name: "package", pattern: /\b(?:npm|pnpm|yarn|pip|cargo)\s+(?:install|ci|build)\b/i },
-  { name: "directory", pattern: /\b(?:dir|ls|find|tree)\b/i },
+  { name: "git", pattern: /\bgit\s+(?:status|diff|log|show|branch|fetch|pull|push|stash)\b/i },
+  { name: "test", pattern: /\b(?:npm|pnpm|yarn|cargo|dotnet)\s+(?:test|run\s+test|build)\b|\bnode\s+--test\b|(?:^|[\s;&|])(?:npx\s+|uv\s+run\s+|python3?\s+-m\s+|pnpm\s+exec\s+|yarn\s+)?(?:pytest|vitest|jest)\b/i },
+  { name: "package", pattern: /\b(?:npm|pnpm|yarn|pip3?|cargo|uv)\s+(?:install|ci|add|build|update|upgrade)\b/i },
+  { name: "directory", pattern: { test: isDirectoryListing } },
+  // 마지막에 둬 'npm test | grep fail' 같은 명령은 앞의 처리를 유지한다.
+  { name: "search", pattern: /(?:^|[\s;&|])(?:grep|rg|findstr|Select-String)\b/i },
 ];
 
+// '경로:줄번호:내용'. Windows 드라이브 문자(E:\)를 경로에 포함한다.
+const SEARCH_MATCH = /^((?:[A-Za-z]:)?[^:]+):(\d+):(.*)$/;
+
+// 경로를 파일마다 한 번만 쓴다. 검색 형식이 80% 미만이면 null.
+function groupSearch(input, maxChars) {
+  const lines = input.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.trim());
+  const groups = new Map();
+  const others = [];
+  for (const line of lines) {
+    const match = line.match(SEARCH_MATCH);
+    if (!match || /^\d+$/.test(match[1])) { others.push(line); continue; }
+    if (!groups.has(match[1])) groups.set(match[1], []);
+    groups.get(match[1]).push(`${match[2]}:${match[3]}`);
+  }
+  const matches = lines.length - others.length;
+  if (!matches || matches < lines.length * 0.8) return null;
+  const full = [...others, ...[...groups].flatMap(([file, found]) => [file, ...found])].join("\n");
+  if (!Number.isInteger(maxChars) || maxChars < 500 || full.length <= maxChars) return full;
+  // 가운데를 자르면 경로 없는 줄이 남으므로 줄 단위로 담는다.
+  const output = [];
+  let budget = maxChars - 120;
+  const fits = (length) => (length <= budget ? ((budget -= length), true) : false);
+  let omittedOthers = 0; let omittedMatches = 0; let omittedFiles = 0;
+  for (const line of others) if (fits(line.length + 1)) output.push(line); else omittedOthers += 1;
+  for (const [file, found] of groups) {
+    let headed = false; let omitted = 0;
+    for (const line of found) {
+      if (!fits(line.length + 1 + (headed ? 0 : file.length + 1))) { omitted += 1; continue; }
+      if (!headed) { output.push(file); headed = true; }
+      output.push(line);
+    }
+    omittedMatches += omitted;
+    if (omitted) omittedFiles += 1;
+  }
+  output.push(`[BM] search: ${omittedFiles}개 파일의 일치 ${omittedMatches}건${omittedOthers ? `, 기타 ${omittedOthers}줄` : ""} 생략.`);
+  return output.join("\n");
+}
+
+const DEFAULT_DIRECTORY_LIMIT = 80;
+
 function bytes(value) { return Buffer.byteLength(value, "utf8"); }
-function estimatedTokens(value) { return Math.ceil(bytes(value) / 4); }
-function recoveryHash(value) { return `sha256:${createHash("sha256").update(value).digest("hex")}`; }
 function protectedLine(line) { return PROTECTED.test(line); }
-function commandProcessor(command = "") { return PROCESSORS.find((item) => item.pattern.test(command))?.name || "generic"; }
+
+export function detectCommandProcessor(command = "") {
+  return PROCESSORS.find((item) => item.pattern.test(command))?.name || "generic";
+}
 
 function normalizeLine(line) {
   return line.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r/g, "").replace(/[ \t]+$/g, "");
 }
 
-function compactLines(input, processor, { intent = "", sessionFiles = [] } = {}) {
-  const lines = input.replace(/^\uFEFF/, "").split(/\r?\n/).map(normalizeLine);
-  const output = []; let previous = null; let duplicateCount = 0; let blankCount = 0; let inCode = false;
-  let collapsed = 0; const intentTerms = String(intent).toLowerCase().split(/\s+/).filter((term) => term.length > 2);
-  for (const line of lines) {
+function createFilterState() {
+  return {
+    gitNoise: 0,
+    gitTrailers: 0,
+    testPassed: 0,
+    testProgress: 0,
+    packageNoise: 0,
+    directoryEntries: 0,
+    directoryOmitted: 0,
+    lowRelevance: 0,
+    duplicates: 0,
+  };
+}
+
+function isGitNoise(line, state) {
+  if (GIT_NOISE.test(line)) {
+    state.gitNoise += 1;
+    return true;
+  }
+  return false;
+}
+
+function isGitTrailerNoise(line, state) {
+  const trimmed = line.trim();
+  if (/^commit [0-9a-f]{7,40}/i.test(trimmed)) {
+    state.gitTrailers = 0;
+    return false;
+  }
+  if (GIT_TRAILER.test(trimmed)) {
+    state.gitTrailers += 1;
+    if (state.gitTrailers > 2) return true;
+  }
+  return false;
+}
+
+function isTestNoise(line, state) {
+  const trimmed = line.trim();
+  if (TEST_SUMMARY.test(trimmed)) return false;
+  if (TEST_PASS.test(trimmed)) {
+    state.testPassed += 1;
+    return true;
+  }
+  if (TEST_PROGRESS.test(line)) {
+    state.testProgress += 1;
+    return true;
+  }
+  return false;
+}
+
+function isPackageNoise(line, state) {
+  const trimmed = line.trim();
+  if (/vulnerabilit|deprecated|peer dep|ERR!|warn\b|failed|error/i.test(trimmed)) return false;
+  if (PACKAGE_NOISE.test(trimmed)) {
+    state.packageNoise += 1;
+    return true;
+  }
+  return false;
+}
+
+function isDirectoryOverflow(line, state, maxDirectoryEntries) {
+  const trimmed = line.trim();
+  if (!trimmed || /^(?:Directory:|Mode\s+|----|\d+\s+files?|\d+\s+dirs?|total\s+\d+)/i.test(trimmed)) return false;
+  state.directoryEntries += 1;
+  if (state.directoryEntries > maxDirectoryEntries) {
+    state.directoryOmitted += 1;
+    return true;
+  }
+  return false;
+}
+
+const PROCESSOR_FILTERS = {
+  git: (line, state) => isGitNoise(line, state),
+  test: (line, state) => isTestNoise(line, state),
+  package: (line, state) => isPackageNoise(line, state),
+  directory: (line, state, opts) => isDirectoryOverflow(line, state, opts.maxDirectoryEntries),
+};
+
+function summaryLines(processor, state) {
+  const notes = [];
+  if (state.gitNoise > 0) notes.push(`[BM] git: ${state.gitNoise} hint/index/metadata lines omitted; diffs and errors preserved.`);
+  if (state.gitTrailers > 2) notes.push(`[BM] git: ${state.gitTrailers - 2} repeated commit trailer lines omitted.`);
+  if (state.testPassed > 0 || state.testProgress > 0) {
+    const parts = [];
+    if (state.testPassed > 0) parts.push(`${state.testPassed} passed`);
+    if (state.testProgress > 0) parts.push(`${state.testProgress} progress`);
+    notes.push(`[BM] ${processor}: ${parts.join(", ")} lines omitted; failures and summaries preserved.`);
+  }
+  if (state.packageNoise > 0) notes.push(`[BM] package: ${state.packageNoise} progress/install lines omitted; warnings and errors preserved.`);
+  if (state.directoryOmitted > 0) notes.push(`[BM] directory: ${state.directoryOmitted} additional entries omitted.`);
+  if (state.lowRelevance > 0) notes.push(`[BM] ${state.lowRelevance} low-relevance lines omitted; use context search for the indexed original.`);
+  return notes;
+}
+
+function compactLines(input, processor, { intent = "", sessionFiles = [], filters = {}, maxDirectoryEntries = DEFAULT_DIRECTORY_LIMIT } = {}) {
+  const lines = input.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const output = [];
+  const state = createFilterState();
+  const activeFilter = filters?.[processor] === false ? null : PROCESSOR_FILTERS[processor] || null;
+  let previous = null;
+  let duplicateCount = 0;
+  let blankCount = 0;
+  let inCode = false;
+  const intentTerms = String(intent).toLowerCase().split(/\s+/).filter((term) => term.length > 2);
+  const filterOptions = { maxDirectoryEntries };
+
+  for (const raw of lines) {
+    const line = normalizeLine(raw);
     if (/^\s*```/.test(line)) { inCode = !inCode; output.push(line); previous = line; duplicateCount = 0; blankCount = 0; continue; }
     if (inCode) { output.push(line); previous = line; duplicateCount = 0; blankCount = 0; continue; }
     if (line.trim() === "") { if (++blankCount <= 2) output.push(line); continue; }
     blankCount = 0;
+
+    // git 안내·index·CRLF 경고는 보호 키워드("warning:")보다 먼저 제거한다.
+    if (processor === "git" && activeFilter && isGitNoise(line, state)) continue;
     if (protectedLine(line)) { output.push(line); previous = line; duplicateCount = 0; continue; }
-    if ((processor === "test" && /^(?:pass|passed|ok|✓|✔|test\s+\d+)/i.test(line.trim())) || (processor === "package" && /^(?:added|changed|downloaded|progress|fetching|audited)\b/i.test(line.trim()))) {
-      if (++collapsed === 1) output.push(`[BM] ${processor} progress details omitted; failures are preserved.`);
-      continue;
-    }
+    if (processor === "git" && activeFilter && isGitTrailerNoise(line, state)) continue;
+    if (activeFilter && processor !== "git" && activeFilter(line, state, filterOptions)) continue;
+
     if (intentTerms.length && intentTerms.every((term) => !line.toLowerCase().includes(term)) && sessionFiles.length && sessionFiles.every((file) => !line.includes(file))) {
-      if (++collapsed === 1) output.push("[BM] low-relevance output omitted; use context search for the indexed original.");
+      state.lowRelevance += 1;
       continue;
     }
     if (line === previous) {
       duplicateCount += 1;
+      state.duplicates += 1;
       if (duplicateCount === 3) output.push(`[BM] repeated ${processor} line omitted: ${line}`);
       continue;
     }
     duplicateCount = 0; previous = line; output.push(line);
   }
-  return output.join("\n");
+
+  const notes = summaryLines(processor, state);
+  const omittedLines = state.gitNoise + Math.max(0, state.gitTrailers - 2) + state.testPassed + state.testProgress + state.packageNoise + state.directoryOmitted + state.lowRelevance + Math.max(0, state.duplicates - 2);
+  const text = notes.length ? `${output.join("\n")}\n${notes.join("\n")}` : output.join("\n");
+  return { text, omittedLines, omittedByReason: state };
 }
 
 function boundedOutput(value, maxChars) {
   if (!Number.isInteger(maxChars) || maxChars < 500 || value.length <= maxChars) return value;
-  const head = Math.floor(maxChars * 0.65); const tail = maxChars - head;
-  return `${value.slice(0, head)}\n[BM] output clipped; use the recovery handle or context search for omitted content.\n${value.slice(-tail)}`;
+  // 잘려 나가는 가운데 구간의 error/warning 줄은 예산의 1/3까지 살린다.
+  const rescueLimit = Math.floor(maxChars / 3);
+  const end = value.length - Math.floor(maxChars * 0.25);
+  let rescued = "";
+  let start = Math.floor(maxChars * 0.4);
+  while (start < end && rescued.length < rescueLimit) {
+    const newline = value.indexOf("\n", start);
+    const lineEnd = newline === -1 ? end : Math.min(newline, end);
+    const line = value.slice(start, lineEnd);
+    if (protectedLine(line)) rescued += (rescued ? "\n" : "") + line.slice(0, 300);
+    start = lineEnd + 1;
+  }
+  rescued = rescued.slice(0, rescueLimit);
+  const budget = maxChars - rescued.length;
+  const head = Math.floor(budget * 0.65); const tail = budget - head;
+  return `${value.slice(0, head)}\n[BM] output clipped; use the recovery handle or context search for omitted content.\n${rescued ? `${rescued}\n[BM] ...\n` : ""}${value.slice(-tail)}`;
 }
 
-export function compressToolOutput(input, { command = "", maxChars = 8800, protectedInput = false, intent = "", sessionFiles = [] } = {}) {
-  if (typeof input !== "string") return { output: input, changed: false, originalBytes: 0, outputBytes: 0, estimatedOriginalTokens: 0, estimatedOutputTokens: 0, savedEstimatedTokens: 0, recoveryRequired: false, protectedReasons: ["non-text"] };
-  const processor = commandProcessor(command);
-  const normalized = compactLines(input, processor, { intent, sessionFiles });
-  const output = boundedOutput(normalized, maxChars);
+export function compressToolOutput(input, { command = "", maxChars = 8800, protectedInput = false, intent = "", sessionFiles = [], filters = {}, maxDirectoryEntries = DEFAULT_DIRECTORY_LIMIT } = {}) {
+  if (typeof input !== "string") {
+    return { output: input, changed: false, processor: "generic", omittedLines: 0, omittedByReason: {}, originalBytes: 0, outputBytes: 0, estimatedOriginalTokens: 0, estimatedOutputTokens: 0, savedEstimatedTokens: 0, recoveryRequired: false, protectedReasons: ["non-text"] };
+  }
+  const processor = detectCommandProcessor(command);
+  const grouped = processor === "search" && filters?.search !== false ? groupSearch(input, maxChars) : null;
+  const compacted = grouped === null ? compactLines(input, processor, { intent, sessionFiles, filters, maxDirectoryEntries }) : { omittedLines: 0, omittedByReason: createFilterState() };
+  const output = grouped ?? boundedOutput(compacted.text, maxChars);
   const originalBytes = bytes(input); const outputBytes = bytes(output);
   const changed = !protectedInput && outputBytes < originalBytes;
+  const estimatedOriginalTokens = Math.ceil(originalBytes / 4);
+  const estimatedOutputTokens = changed ? Math.ceil(outputBytes / 4) : estimatedOriginalTokens;
   return {
     output: changed ? output : input,
     changed,
     processor,
+    omittedLines: changed ? compacted.omittedLines : 0,
+    omittedByReason: compacted.omittedByReason,
     originalBytes,
     outputBytes: changed ? outputBytes : originalBytes,
-    estimatedOriginalTokens: estimatedTokens(input),
-    estimatedOutputTokens: estimatedTokens(changed ? output : input),
-    savedEstimatedTokens: changed ? estimatedTokens(input) - estimatedTokens(output) : 0,
+    estimatedOriginalTokens,
+    estimatedOutputTokens,
+    savedEstimatedTokens: estimatedOriginalTokens - estimatedOutputTokens,
     recoveryRequired: changed,
-    recoveryReference: changed ? recoveryHash(input) : null,
     protectedReasons: protectedInput ? ["protected-input"] : [],
   };
 }

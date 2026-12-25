@@ -1,8 +1,7 @@
 {
   "name": "brain-muscle",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Brain & Muscle local context and session controls",
   "hooks": "./plugins/brain-muscle/hooks/hooks.json",
-  "mcpServers": "./.codex.mcp.json",
-  "skills": "./skills/"
+  "mcpServers": "./.codex.mcp.json"
 }

@@ -3,17 +3,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { loadConfig, projectDir, projectRoot, readScopedConfig, setKey, writeConfig } from "./config.mjs";
-import { compressAndStore, recover } from "./context.mjs";
-import { detectProviders } from "./providers.mjs";
-import { createAdapter, providerInvocation } from "./adapters.mjs";
-import { runTui } from "./tui.mjs";
-import { createHandoff } from "./handoff.mjs";
-import { setup } from "./setup.mjs";
-import { resolveRouting } from "./routing.mjs";
-import { beginTask, finishTask, newTaskId } from "./guardrails.mjs";
-import { activeTaskCount } from "./state.mjs";
-import { createOrchestration, executeOrchestration, getOrchestration, recoverOrchestrations, retryOrchestration, transitionOrchestration } from "./orchestrator.mjs";
+import { brokenConfigs, loadConfig, projectDir, projectRoot, readScopedConfig, setKey, writeConfig } from "./config.mjs";
 
 const [command = "help", ...args] = process.argv.slice(2);
 const root = projectRoot();
@@ -21,7 +11,7 @@ const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 function help(topic) {
   const details = {
     setup: "  setup                 호스트 설치 상태를 확인하고 Skill 설치 계획을 표시\n  setup --apply         누락된 Skill만 설치\n  setup --remove        B&M이 관리한 Skill 제거",
-    config: "  config get            현재 설정 출력\n  config set <키> <값>  설정 저장\n                        범위: --global | --project | --provider <id> | --session <id> | --task <id>",
+    config: "  config                TUI 설정 화면 열기\n  config --host <cli>   해당 CLI(claude|codex|agy)의 orchestrate 설정만 열기\n  config get [키]       현재 설정 출력\n  config set <키> <값>  설정 저장(배열·객체는 JSON으로 입력)\n                        범위: --global | --project | --provider <id> | --session <id> | --task <id>",
     resume: "  resume status         자동 재개 설정 확인\n  resume on|off         자동 재개 켜기/끄기",
     status: "  status                프로젝트, 라우팅, provider 상태를 JSON으로 출력",
     route: "  route                 현재 라우팅 결과를 JSON으로 출력",
@@ -30,10 +20,10 @@ function help(topic) {
     handoff: "  handoff check --to <provider>\n                        핸드오프 가능 상태 확인\n  handoff create --to <provider> --goal \"<목표>\"\n                        핸드오프 계약 생성",
     compress: "  compress              stdin 내용을 축약하고 결과를 stdout으로 출력",
     recover: "  recover sha256:<hash> 저장된 원문 복구",
-    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  context restore <id>  저장된 문맥 복구\n  context doctor        문맥 저장소 진단",
+    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  gain [--days 30]      줄인 도구 출력 크기(--json 지원)\n  context restore <id>  저장된 문맥 복구\n  context gc            보존 기간이 지난 기록 정리\n  context doctor        문맥 저장소 진단",
     run: "  run codex [인자...]   Codex CLI 실행\n  run claude [인자...]  Claude CLI 실행",
     tui: "  tui                   대화형 TUI 실행",
-    orchestrate: "  orchestrate create --goal <목표> --brain <provider> --muscle <provider>\n  orchestrate status|recover|retry|execute ...",
+    orchestrate: "  orchestrate create --goal <목표> [--brain <cli>] [--muscle <같은 cli>]\n                        CLI를 생략하면 orchestrator.brain/muscle.provider 설정 사용\n  orchestrate list      실행 목록\n  orchestrate execute|status|retry <id>\n  orchestrate recover   중단된 실행을 NEEDS_USER로 전환",
   };
   if (topic && details[topic]) return console.log(`Brain & Muscle\n\n사용법:\n${details[topic]}\n\n상세 도움말: bm help`);
   console.log(`Brain & Muscle\n\n사용법: bm <명령> [옵션]\n\n명령:\n${Object.entries({
@@ -69,32 +59,49 @@ function parseConfigScope(input) {
 async function main() {
   if (command === "help" || command === "--help") return help(args[0] === "--help" || args[0] === "-h" ? undefined : args[0]);
   if (args[0] === "--help" || args[0] === "-h") return help(command);
+  if (command === "--version" || command === "-v" || command === "version") return console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+  for (const path of brokenConfigs(root)) console.error(`[BM] 설정 파일의 JSON이 잘못되어 기본값을 사용합니다: ${path}`);
   if (command === "config") {
+    const host = value(args, "--host");
+    if (host && !["claude", "codex", "agy"].includes(host)) throw new Error("--host는 claude, codex, agy 중 하나여야 합니다.");
+    if (args.length === (host ? 2 : 0) && process.stdin.isTTY && process.stdout.isTTY) return (await import("./tui.mjs")).runTui({ host });
     const parsed = parseConfigScope(args); const scope = parsed.scope; const cleanArgs = parsed.args;
     const config = loadConfig(root); const action = cleanArgs[0] || "get";
-    if (action === "get") return console.log(JSON.stringify(scope === "global" ? readScopedConfig(scope, root) : config, null, 2));
-    if (action === "set" && cleanArgs[1] && cleanArgs[2] !== undefined) { const scoped = readScopedConfig(scope, root); setKey(scoped, cleanArgs[1], cleanArgs.slice(2).join(" ")); writeConfig(scoped, scope, root); return console.log(`저장됨(${scope}): ${cleanArgs[1]}`); }
-    throw new Error("사용법: bm config get | bm config set <키> <값>");
+    if (action === "get") {
+      const source = scope === "global" ? readScopedConfig(scope, root) : config;
+      const found = cleanArgs[1] ? cleanArgs[1].split(".").reduce((cursor, key) => cursor?.[key], source) : source;
+      if (found === undefined) throw new Error(`설정을 찾을 수 없습니다: ${cleanArgs[1]}`);
+      return console.log(JSON.stringify(found, null, 2));
+    }
+    if (action === "set" && cleanArgs[1] && cleanArgs[2] !== undefined) {
+      const scoped = readScopedConfig(scope, root); const known = setKey(scoped, cleanArgs[1], cleanArgs.slice(2).join(" "));
+      writeConfig(scoped, scope, root);
+      if (!known) console.error(`[BM] 기본 설정에 없는 키입니다. 오타인지 확인하세요: ${cleanArgs[1]}`);
+      return console.log(`저장됨(${scope}): ${cleanArgs[1]}`);
+    }
+    throw new Error("사용법: bm config get [키] | bm config set <키> <값>");
   }
   if (command === "resume") {
-    const config = loadConfig(root); const state = args[0] || "status";
-    if (state === "on" || state === "off") { const project = readScopedConfig("project", root); project.resume = { ...(config.resume || {}), ...(project.resume || {}), enabled: state === "on" }; writeConfig(project, "project", root); }
+    const state = args[0] || "status";
     if (!["on", "off", "status"].includes(state)) throw new Error("사용법: bm resume on|off|status");
-    return console.log(JSON.stringify({ enabled: config.resume.enabled, scope: config.resume.scope, active_tasks: activeTaskCount(root), automatic_submission: config.resume.enabled }, null, 2));
+    if (state !== "status") { const project = readScopedConfig("project", root); project.resume = { ...project.resume, enabled: state === "on" }; writeConfig(project, "project", root); }
+    const { resume } = loadConfig(root); const { activeTaskCount } = await import("./state.mjs");
+    return console.log(JSON.stringify({ enabled: resume.enabled, scope: resume.scope, active_tasks: activeTaskCount(root), automatic_submission: resume.enabled }, null, 2));
   }
   if (command === "doctor") {
-    const providers = detectProviders(); console.log(`프로젝트: ${root}\n데이터: ${projectDir(root)}`);
-    for (const p of providers) console.log(`${p.id}: 설치=${p.installed ? "예" : "아니오"}, 인증 흔적=${p.authenticated ? "있음" : "없음"}, 연결=${p.connected === "unknown" ? "확인 필요" : p.connected ? "예" : "아니오"}, 실행 가능=${p.runnable === "unknown" ? "확인 필요" : p.runnable ? "예" : "아니오"}`);
+    const { detectProviders } = await import("./providers.mjs"); const providers = detectProviders(); console.log(`프로젝트: ${root}\n데이터: ${projectDir(root)}`);
+    for (const p of providers) console.log(`${p.id}: 설치=${p.installed ? "예" : "아니오"}, 인증 흔적=${p.authenticated === null ? "확인 필요" : p.authenticated ? "있음" : "없음"}, 연결=${p.connected === "unknown" ? "확인 필요" : p.connected ? "예" : "아니오"}, 실행 가능=${p.runnable === "unknown" ? "확인 필요" : p.runnable ? "예" : "아니오"}`);
     return;
   }
   if (command === "status") {
-    const config = loadConfig(root); const providers = detectProviders();
+    const [{ probeProviders }, { resolveRouting }] = await Promise.all([import("./providers.mjs"), import("./routing.mjs")]);
+    const config = loadConfig(root); const providers = await probeProviders();
     return console.log(JSON.stringify({ project: root, data: projectDir(root), routing: resolveRouting(root), resume: config.resume, providers }, null, 2));
   }
-  if (command === "route") return console.log(JSON.stringify(resolveRouting(root), null, 2));
+  if (command === "route") return console.log(JSON.stringify((await import("./routing.mjs")).resolveRouting(root), null, 2));
   if (command === "acceleration") {
     if ((args[0] || "status") !== "status") throw new Error("사용법: bm acceleration status");
-    const { ContextStore } = await import("./context-store.mjs"); const store = new ContextStore(root);
+    const [{ ContextStore }, { createAdapter }] = await Promise.all([import("./context-store.mjs"), import("./adapters.mjs")]); const store = new ContextStore(root);
     try {
       const probes = ["codex", "claude", "agy"].map((id) => createAdapter(id));
       return console.log(JSON.stringify({ providers: await Promise.all(probes.map(async (adapter) => ({ provider: adapter.provider, probe: await adapter.probe() }))), metrics: store.accelerationStats(), compression: store.compressionStats() }, null, 2));
@@ -102,19 +109,35 @@ async function main() {
   }
   if (command === "handoff") {
     if (args[0] === "check") {
-      const target = args[args.indexOf("--to") + 1]; const provider = detectProviders().find((item) => item.id === target);
+      const { detectProviders } = await import("./providers.mjs"); const target = value(args, "--to"); const provider = detectProviders().find((item) => item.id === target);
       if (!provider) throw new Error("handoff 대상은 codex, claude 또는 agy여야 합니다.");
       return console.log(JSON.stringify({ target: provider.id, installed: provider.installed, authenticated_hint: provider.authenticated, connected: provider.connected, runnable: provider.runnable, execution: "not_started" }, null, 2));
     }
     if (args[0] !== "create") throw new Error("사용법: bm handoff create --to codex|claude --goal \"목표\"");
-    const value = (name) => args[args.indexOf(name) + 1];
+    const { createHandoff } = await import("./handoff.mjs");
     const collect = (name) => args.reduce((all, arg, index) => arg === name && args[index + 1] ? [...all, args[index + 1]] : all, []);
-    const to = value("--to"); const goal = value("--goal");
+    const to = value(args, "--to"); const goal = value(args, "--goal");
     const result = createHandoff({ to, goal, files: collect("--file"), constraints: collect("--constraint"), acceptance: collect("--acceptance") }, root);
     console.log(`핸드오프 계약을 준비했습니다: ${result.path}`); console.log(`정책: ${result.contract.policy}`); console.log("실제 provider 세션 전환은 현재 지원되지 않습니다."); return;
   }
-  if (command === "compress") { const result = compressAndStore(readFileSync(0, "utf8"), root); process.stdout.write(result.output); if (result.changed) console.error(`\n[BM] 원문: ${result.reference}`); return; }
-  if (command === "recover") { if (!args[0]) throw new Error("사용법: bm recover sha256:<hash>"); return process.stdout.write(recover(args[0], root)); }
+  if (command === "compress") { const { compressAndStore } = await import("./context.mjs"); const result = compressAndStore(readFileSync(0, "utf8"), root); process.stdout.write(result.output); if (result.changed) console.error(`\n[BM] 원문: ${result.reference}`); return; }
+  if (command === "recover") { if (!args[0]) throw new Error("사용법: bm recover sha256:<hash>"); return process.stdout.write((await import("./context.mjs")).recover(args[0], root)); }
+  if (command === "gain") {
+    const days = Number(value(args, "--days") || 30);
+    if (!(days > 0 && days <= 3650)) throw new Error("사용법: bm gain [--days <일수>] [--json]");
+    const { ContextStore } = await import("./context-store.mjs"); const store = new ContextStore(root);
+    let gain; try { gain = store.gain(days); } finally { store.close(); }
+    if (args.includes("--json")) return console.log(JSON.stringify(gain, null, 2));
+    if (!gain.total.events) return console.log(`최근 ${days}일 동안 줄인 도구 출력이 없습니다.`);
+    const size = (bytes) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)}MB` : `${(bytes / 1024).toFixed(1)}KB`;
+    const show = ({ events, original, output }) => `${size(original)} → ${size(output)} (${Math.round((1 - output / original) * 100)}% 감소, ${events}회)`;
+    const saved = ({ original, output }) => original - output;
+    console.log(`최근 ${days}일 도구 출력: ${show(gain.total)}`);
+    for (const [title, rows] of [["CLI별", gain.providers], ["도구별", gain.tools.slice(0, 8)], ["날짜별", gain.daily.slice(-14)]]) console.log(`\n${title}\n${rows.map((row) => `  ${row.name}: ${show(row)}`).join("\n")}`);
+    const share = Math.round(saved(gain.largest) / saved(gain.total) * 100);
+    if (gain.total.events > 1 && share >= 50) console.log(`\n주의: 절감량의 ${share}%가 한 번의 실행에서 나왔습니다(${gain.largest.tool}, ${size(gain.largest.original)}). 나머지 ${gain.total.events - 1}회는 ${size(saved(gain.total) - saved(gain.largest))}를 줄였습니다.`);
+    return console.log("\n도구 출력의 크기만 비교한 값입니다. CLI가 원래 자르는 양은 빼지 않았고, 요금 절감률과 다릅니다.");
+  }
   if (command === "context") {
     const action = args[0] || "stats";
     if (action === "measure") {
@@ -156,24 +179,45 @@ async function main() {
       throw new Error("사용법: bm context session|index|search|restore|pin|unpin|purge|gc|stats|doctor ...");
     } finally { store.close(); }
   }
-  if (command === "tui") return runTui();
+  if (command === "tui") return (await import("./tui.mjs")).runTui();
   if (command === "orchestrate") {
-    const action = args[0] || "status";
+    const { createOrchestration, executeOrchestration, getOrchestration, listOrchestrations, recoverOrchestrations, retryOrchestration, transitionOrchestration } = await import("./orchestrator.mjs");
+    const action = args[0] || "list";
     if (action === "create") {
-      const value = (name) => args[args.indexOf(name) + 1];
-      const run = createOrchestration({ goal: value("--goal"), brain: { provider: value("--brain") }, muscle: { provider: value("--muscle") } }, root);
+      const { orchestrator } = loadConfig(root);
+      const providers = ["brain", "muscle"].map((role) => value(args, `--${role}`) || orchestrator[role]?.provider);
+      const provider = providers.find(Boolean);
+      if (!value(args, "--goal")) throw new Error("--goal이 필요합니다.");
+      if (!provider) throw new Error("--brain <codex|claude|agy>이 필요합니다.");
+      if (!orchestrator.hosts[provider]) throw new Error(`지원하지 않는 CLI입니다: ${provider}`);
+      if (providers.some((item) => item && item !== provider)) throw new Error("brain과 muscle은 같은 CLI여야 합니다. 모델은 orchestrator.hosts 설정으로 지정합니다.");
+      // orchestrator.brain/muscle에 직접 지정한 모델이 있으면 그 값을 우선한다.
+      const role = (name) => { const own = orchestrator[name]?.provider === provider ? orchestrator[name] : {}; const base = orchestrator.hosts[provider][name]; return { ...base, ...(own.model ? { model: own.model, effort: null } : {}), ...(own.effort ? { effort: own.effort } : {}), provider }; };
+      const run = createOrchestration({ goal: value(args, "--goal"), brain: role("brain"), muscle: role("muscle") }, root);
       return console.log(JSON.stringify(run, null, 2));
     }
+    if (action === "list" || (action === "status" && !args[1])) return console.log(JSON.stringify(listOrchestrations(root).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(({ id, goal, status, updated_at }) => ({ id, status, updated_at, goal: goal.slice(0, 100) })), null, 2));
+    if (args[1] && !getOrchestration(args[1], root)) throw new Error(`오케스트레이션을 찾을 수 없습니다: ${args[1]}`);
     if (action === "status" && args[1]) return console.log(JSON.stringify(getOrchestration(args[1], root), null, 2));
     if (action === "recover") return console.log(JSON.stringify(recoverOrchestrations(root), null, 2));
     if (action === "transition" && args[1] && args[2]) return console.log(JSON.stringify(transitionOrchestration(args[1], args[2], {}, root), null, 2));
     if (action === "retry" && args[1]) return console.log(JSON.stringify(retryOrchestration(args[1], root), null, 2));
-    if (action === "execute" && args[1]) return console.log(JSON.stringify(await executeOrchestration(args[1], { root }), null, 2));
-    throw new Error("사용법: bm orchestrate create --goal <목표> --brain codex --muscle claude | status <id> | recover | transition <id> <상태> | retry <id> | execute <id>");
+    if (action === "execute" && args[1]) {
+      // Ctrl+C를 누르면 하위 CLI까지 멈추고 상태를 CANCELLED로 남긴다.
+      const controller = new AbortController(); const stop = () => controller.abort();
+      process.once("SIGINT", stop); process.once("SIGTERM", stop);
+      const run = await executeOrchestration(args[1], { root, signal: controller.signal, timeoutMs: Number(loadConfig(root).guardrails?.max_runtime_minutes || 30) * 60000 });
+      console.log(JSON.stringify(run, null, 2));
+      if (run.status !== "COMPLETED") process.exitCode = 1;
+      return;
+    }
+    throw new Error("사용법: bm orchestrate create --goal <목표> --brain codex | list | status <id> | recover | transition <id> <상태> | retry <id> | execute <id>");
   }
-  if (command === "setup") return setup({ apply: args.includes("--apply"), remove: args.includes("--remove") });
+  if (command === "setup") return (await import("./setup.mjs")).setup({ apply: args.includes("--apply"), remove: args.includes("--remove") });
   if (command === "run") {
     const agent = args.shift(); if (!agent || !["codex", "claude"].includes(agent)) throw new Error("사용법: bm run codex|claude [인자...]");
+    const [{ beginTask, finishTask, newTaskId }, { providerInvocation, installedProvider }] = await Promise.all([import("./guardrails.mjs"), import("./adapters.mjs")]);
+    if (!installedProvider(agent).installed) throw new Error(`${agent} CLI를 찾지 못했습니다. 설치한 뒤 다시 실행하세요.`);
     const taskId = process.env.BM_TASK_ID || newTaskId(); beginTask(taskId, root);
     const limit = Math.max(1, Number(loadConfig(root).guardrails?.max_runtime_minutes || 30)) * 60 * 1000;
     return new Promise((resolve, reject) => {
@@ -185,7 +229,7 @@ async function main() {
       child.on("error", (error) => { clearTimeout(timer); finishTask(taskId, "failed", 1, root); reject(error); });
     });
   }
-  throw new Error(`알 수 없는 명령: ${command}`);
+  throw new Error(`알 수 없는 명령: ${command}\n명령 목록은 bm help로 확인하세요.`);
 }
 function value(input, name) { const index = input.indexOf(name); return index >= 0 ? input[index + 1] : undefined; }
 main().catch((error) => { console.error(`bm: ${error.message}`); process.exitCode = 1; });

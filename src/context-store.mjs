@@ -1,8 +1,10 @@
 import Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import fs, { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig, projectDir, projectRoot } from "./config.mjs";
+import { ensureDataDir, loadConfig, projectDir, projectRoot } from "./config.mjs";
+import { redact } from "./redact.mjs";
+import { pendingSpool, takeSpool } from "./spool.mjs";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -75,25 +77,60 @@ function now() { return new Date().toISOString(); }
 function bytes(value) { return Buffer.byteLength(value, "utf8"); }
 function hash(value) { return createHash("sha256").update(value).digest("hex"); }
 function safeProject(root) { return Buffer.from(root).toString("base64url").slice(0, 24); }
+const SCHEMA_VERSION = 1;
+const PROTECTED_STATUS = "('RESUMABLE', 'HANDOFF_PENDING', 'QUOTA_WAIT', 'PINNED')";
 function fileBytes(path) { return existsSync(path) ? statSync(path).size : 0; }
 
 export class ContextStore {
-  constructor(root = projectRoot()) {
+  constructor(root = projectRoot(), { busyTimeout = 5000, drainBudgetMs = Infinity } = {}) {
     this.root = root;
-    this.dir = join(projectDir(root), "context");
+    this.dir = ensureDataDir(root, "context");
     this.path = join(this.dir, "context.sqlite");
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    this.db = new Database(this.path);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    this.db.pragma("foreign_keys = ON");
-    this.db.exec(SCHEMA);
+    this.db = new Database(this.path, { timeout: Math.max(0, Math.min(30000, Number(busyTimeout) || 5000)) });
+    try {
+      if (this.db.pragma("user_version", { simple: true }) !== SCHEMA_VERSION) {
+        this.db.pragma("auto_vacuum = INCREMENTAL"); // 새 DB에만 적용된다. 기존 DB는 gc가 바꾼다.
+        this.db.pragma("journal_mode = WAL");
+        this.db.exec(SCHEMA);
+        this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
+      }
+      this.db.pragma("synchronous = NORMAL");
+      this.db.pragma("foreign_keys = ON");
+    } catch (error) { this.db.close(); throw error; }
+    this.drainSpool({ budgetMs: drainBudgetMs });
   }
   close() { this.db.close(); }
+  // hook이 파일로 남긴 압축 기록을 옮긴다. 실패해도 저장소 사용은 막지 않는다.
+  drainSpool({ limit = 500, budgetMs = Infinity } = {}) {
+    const deadline = Date.now() + budgetMs; const names = pendingSpool(this.root).slice(0, limit);
+    if (!names.length) return 0;
+    const tx = this.db.transaction(() => {
+      let moved = 0;
+      for (const name of names) {
+        if (Date.now() > deadline) break;
+        const record = takeSpool(this.root, name);
+        if (!record?.sessionId || !record.compression) continue;
+        try {
+          this.ensureSession({ id: record.sessionId, provider: record.provider });
+          this.recordCompression({ ...record.compression, sessionId: record.sessionId, provider: record.provider, at: record.at });
+          const hash = record.source?.reference?.match(/^sha256:([a-f0-9]{64})$/)?.[1];
+          if (hash) { const originalPath = join(projectDir(this.root), "recovery", hash); this.indexCompressedSource(record.sessionId, readFileSync(originalPath, "utf8"), { label: record.source.label, originalPath }); }
+          moved += 1;
+        } catch {}
+      }
+      return moved;
+    });
+    try { return tx.immediate(); } catch { return 0; }
+  }
   createSession({ provider = "unknown", hostSessionId = null, id = randomUUID() } = {}) {
     const timestamp = now();
     this.db.prepare(`INSERT INTO sessions (id, provider, host_session_id, project_id, started_at, last_active_at, status) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE')`).run(id, provider, hostSessionId, safeProject(this.root), timestamp, timestamp);
     this.gc();
+    return id;
+  }
+  ensureSession({ id, provider = "unknown", hostSessionId = null } = {}) {
+    const timestamp = now();
+    this.db.prepare(`INSERT INTO sessions (id, provider, host_session_id, project_id, started_at, last_active_at, status) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE') ON CONFLICT(id) DO UPDATE SET last_active_at = excluded.last_active_at`).run(id, provider, hostSessionId, safeProject(this.root), timestamp, timestamp);
     return id;
   }
   touchSession(id, status = "ACTIVE") { this.db.prepare("UPDATE sessions SET status = ?, last_active_at = ? WHERE id = ?").run(status, now(), id); }
@@ -135,8 +172,8 @@ export class ContextStore {
   accelerationStats() {
     return this.db.prepare("SELECT tool, provider, status, COUNT(*) AS count, COALESCE(SUM(in_bytes), 0) AS in_bytes, COALESCE(SUM(out_bytes), 0) AS out_bytes, COALESCE(SUM(estimated_tokens), 0) AS estimated_tokens FROM acceleration_events GROUP BY tool, provider, status ORDER BY tool, provider, status").all();
   }
-  recordCompression({ sessionId = null, runId = null, provider = "unknown", tool = "unknown", command = null, processor = "generic", originalBytes = 0, outputBytes = 0, originalTokens = null, outputTokens = null, savedTokens = 0, status = "unchanged", replacementAccepted = false, providerVisible = false, recoveryReference = null, source = "local" }) {
-    this.db.prepare("INSERT INTO compression_events (session_id, run_id, provider, tool, command, processor, original_bytes, output_bytes, original_tokens, output_tokens, saved_tokens, status, replacement_accepted, provider_visible, recovery_reference, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, runId, provider, tool, command, processor, originalBytes, outputBytes, originalTokens, outputTokens, savedTokens, status, replacementAccepted ? 1 : 0, providerVisible ? 1 : 0, recoveryReference, source, now());
+  recordCompression({ sessionId = null, runId = null, provider = "unknown", tool = "unknown", command = null, processor = "generic", originalBytes = 0, outputBytes = 0, originalTokens = null, outputTokens = null, savedTokens = 0, status = "unchanged", replacementAccepted = false, providerVisible = false, recoveryReference = null, source = "local", at = null }) {
+    this.db.prepare("INSERT INTO compression_events (session_id, run_id, provider, tool, command, processor, original_bytes, output_bytes, original_tokens, output_tokens, saved_tokens, status, replacement_accepted, provider_visible, recovery_reference, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(sessionId, runId, provider, tool, command ? redact(command) : null, processor, originalBytes, outputBytes, originalTokens, outputTokens, savedTokens, status, replacementAccepted ? 1 : 0, providerVisible ? 1 : 0, recoveryReference, source, at || now());
   }
   compressionStats({ provider = null, sessionId = null } = {}) {
     return this.db.prepare("SELECT provider, tool, processor, status, COUNT(*) AS count, COALESCE(SUM(original_bytes), 0) AS original_bytes, COALESCE(SUM(output_bytes), 0) AS output_bytes, COALESCE(SUM(saved_tokens), 0) AS saved_tokens, SUM(provider_visible) AS provider_visible, SUM(replacement_accepted) AS replacement_accepted FROM compression_events WHERE (? IS NULL OR provider = ?) AND (? IS NULL OR session_id = ?) GROUP BY provider, tool, processor, status ORDER BY provider, tool, processor, status").all(provider, provider, sessionId, sessionId);
@@ -150,46 +187,126 @@ export class ContextStore {
   index(sessionId, text, { kind = "tool-output", label = "stdin", originalPath = null, maintain = true } = {}) {
     const config = loadConfig(this.root); const limit = Number(config.contextOptimization?.storage?.maxSourceMiB || 16) * 1024 * 1024;
     const size = bytes(text); if (size > limit) return { stored: false, reason: "source-too-large", maxBytes: limit };
-    const redacted = text.replace(/(api[_-]?key|token|password|secret)(\s*[:=]\s*)([^\s,;]+)/gi, "$1$2[REDACTED]");
+    if (this.lowDisk(config)) return { stored: false, reason: "low-disk-space" };
+    const redacted = redact(text);
     const sourceId = randomUUID(); const timestamp = now(); const chunkSize = 12000;
     const insertSource = this.db.prepare("INSERT INTO sources (id, session_id, kind, label, content_hash, byte_size, created_at, last_accessed_at, original_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const insertChunk = this.db.prepare("INSERT INTO chunks (source_id, ordinal, text, byte_size, checksum) VALUES (?, ?, ?, ?, ?)");
     const insertFts = this.db.prepare("INSERT INTO chunks_fts (text, source_id, ordinal) VALUES (?, ?, ?)");
-    const tx = this.db.transaction(() => { insertSource.run(sourceId, sessionId, kind, label, "sha256:" + hash(text), size, timestamp, timestamp, originalPath); let ordinal = 0; for (let i = 0; i < redacted.length; i += chunkSize) { const part = redacted.slice(i, i + chunkSize); insertChunk.run(sourceId, ordinal, part, bytes(part), "sha256:" + hash(part)); insertFts.run(part, sourceId, ordinal); ordinal += 1; } });
+    const tx = this.db.transaction(() => { insertSource.run(sourceId, sessionId, kind, label ? redact(label) : null, "sha256:" + hash(text), size, timestamp, timestamp, originalPath); let ordinal = 0; for (let i = 0; i < redacted.length; i += chunkSize) { const part = redacted.slice(i, i + chunkSize); insertChunk.run(sourceId, ordinal, part, bytes(part), "sha256:" + hash(part)); insertFts.run(part, sourceId, ordinal); ordinal += 1; } });
     tx(); this.touchSession(sessionId); if (maintain) this.gc();
     return { stored: true, handle: `bm://${safeProject(this.root)}/${sessionId}/${sourceId}#0`, sourceId, bytes: size };
   }
   indexCompressedSource(sessionId, text, options = {}) { return this.index(sessionId, text, { ...options, maintain: false, kind: options.kind || "compressed-omission" }); }
+  lowDisk(config) {
+    const min = Number(config.contextOptimization?.storage?.minFreeDiskMiB || 0) * 1024 * 1024;
+    if (!min || !fs.statfsSync) return false; // Node 18.15부터 있다.
+    try { const disk = fs.statfsSync(this.dir); return disk.bavail * disk.bsize < min; } catch { return false; }
+  }
+  // FTS5 문법으로 먼저 찾는다. 오류이거나 결과가 없으면 단어를 그대로 앞부분 일치로 찾는다(한글 조사, 'fn(' 등).
   search(query, sessionId = null, limit = 10) {
-    const rows = this.db.prepare(`SELECT source_id, ordinal, snippet(chunks_fts, 0, '[', ']', '…', 24) AS excerpt FROM chunks_fts WHERE chunks_fts MATCH ? AND (? IS NULL OR source_id IN (SELECT id FROM sources WHERE session_id = ?)) LIMIT ?`).all(query, sessionId, sessionId, limit);
+    this.drainSpool();
+    const find = this.db.prepare(`SELECT source_id, ordinal, snippet(chunks_fts, 0, '[', ']', '…', 24) AS excerpt FROM chunks_fts WHERE chunks_fts MATCH ? AND (? IS NULL OR source_id IN (SELECT id FROM sources WHERE session_id = ?)) ORDER BY rank LIMIT ?`);
+    const run = (match) => find.all(match, sessionId, sessionId, Math.max(1, Math.min(100, Number(limit) || 10)));
+    const words = String(query || "").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).map((word) => `"${word.replaceAll('"', "")}"*`).join(" ");
+    let rows = [];
+    try { rows = run(String(query)); } catch (error) { if (!/fts5|no such column|unterminated/i.test(error.message)) throw error; }
+    if (!rows.length && words) rows = run(words);
+    if (!rows.length && words) rows = this.searchInside(query, sessionId, limit);
     return rows.map((row) => ({ ...row, handle: `bm://${safeProject(this.root)}/${sessionId || "*"}/${row.source_id}#${row.ordinal}` }));
   }
-  restore(sourceId, ordinal = null) { this.db.prepare("UPDATE sources SET last_accessed_at = ? WHERE id = ?").run(now(), sourceId); const rows = this.db.prepare(`SELECT ordinal, text FROM chunks WHERE source_id = ? ${ordinal === null ? "" : "AND ordinal = ?"} ORDER BY ordinal`).all(...(ordinal === null ? [sourceId] : [sourceId, ordinal])); return rows.map((row) => row.text).join("\n"); }
-  purge(sessionId) { const ids = this.db.prepare("SELECT id FROM sources WHERE session_id = ?").all(sessionId).map((row) => row.id); const tx = this.db.transaction(() => { for (const id of ids) { this.db.prepare("DELETE FROM chunks_fts WHERE source_id = ?").run(id); } this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId); }); tx(); this.maintenance(); return ids.length; }
-  gc() {
-    const storage = loadConfig(this.root).contextOptimization?.storage || {}; const cutoff = Date.now() - Number(storage.retentionDays || 7) * 86400000; const completedCutoff = Date.now() - Number(storage.completedRetentionDays || 3) * 86400000;
-    if (!this.maintenance()) return this.stats();
-    const candidates = this.db.prepare("SELECT s.id, s.pinned, s.status, s.last_active_at FROM sessions s WHERE s.pinned = 0 AND s.status NOT IN ('ACTIVE', 'RESUMABLE', 'HANDOFF_PENDING', 'QUOTA_WAIT', 'PINNED') ORDER BY s.last_active_at ASC").all();
-    for (const row of candidates) { const age = Date.parse(row.last_active_at); if ((row.status === "COMPLETED" && age < completedCutoff) || age < cutoff) this.purge(row.id); }
-    const cap = Number(storage.maxDbMiB || 256) * 1024 * 1024;
-    while (this.stats().dbBytes > cap) {
-      const source = this.db.prepare("SELECT x.id FROM sources x JOIN sessions s ON s.id = x.session_id WHERE x.protected = 0 AND s.pinned = 0 AND s.status NOT IN ('ACTIVE', 'RESUMABLE', 'HANDOFF_PENDING', 'QUOTA_WAIT', 'PINNED') ORDER BY x.last_accessed_at ASC LIMIT 1").get();
-      if (!source) break;
-      this.db.prepare("DELETE FROM chunks_fts WHERE source_id = ?").run(source.id);
-      this.db.prepare("DELETE FROM sources WHERE id = ?").run(source.id);
-    }
-    this.maintenance(); return this.stats();
+  restore(sourceId, ordinal = null) {
+    this.db.prepare("UPDATE sources SET last_accessed_at = ? WHERE id = ?").run(now(), sourceId);
+    return this.db.prepare("SELECT text FROM chunks WHERE source_id = ? AND (? IS NULL OR ordinal = ?) ORDER BY ordinal").all(sourceId, ordinal, ordinal).map((row) => row.text).join("");
   }
-  maintenance() {
+  // chunks_fts는 source_id 색인이 없어 삭제마다 전체를 훑는다. 여러 건을 한 문장으로 지운다.
+  removeSources(ids) {
+    const list = JSON.stringify(ids);
+    this.db.prepare("DELETE FROM chunks_fts WHERE source_id IN (SELECT value FROM json_each(?))").run(list);
+    this.db.prepare("DELETE FROM sources WHERE id IN (SELECT value FROM json_each(?))").run(list);
+  }
+  removeSessions(sessionIds) {
+    if (!sessionIds.length) return 0;
+    const list = JSON.stringify(sessionIds);
+    return this.db.transaction(() => {
+      const ids = this.db.prepare("SELECT id FROM sources WHERE session_id IN (SELECT value FROM json_each(?))").all(list).map((row) => row.id);
+      if (ids.length) this.removeSources(ids);
+      this.db.prepare("DELETE FROM sessions WHERE id IN (SELECT value FROM json_each(?))").run(list);
+      return ids.length;
+    })();
+  }
+  purge(sessionId) { const removed = this.removeSessions([sessionId]); this.maintenance(); return removed; }
+  // 파일 크기는 삭제해도 바로 줄지 않으므로 실제로 쓰는 page만 센다.
+  usedBytes() { const page = (name) => this.db.pragma(name, { simple: true }); return (page("page_count") - page("freelist_count")) * page("page_size"); }
+  gc() {
+    const storage = loadConfig(this.root).contextOptimization?.storage || {}; const day = 86400000;
+    const before = (days, fallback) => new Date(Date.now() - (Number(days) || fallback) * day).toISOString();
+    if (!this.maintenance()) return this.stats();
+    // 강제 종료된 세션은 ACTIVE로 남으므로 보존 기간 동안 활동이 없으면 함께 정리한다.
+    this.removeSessions(this.db.prepare(`SELECT id FROM sessions WHERE pinned = 0 AND status NOT IN ${PROTECTED_STATUS} AND (last_active_at < ? OR (status = 'COMPLETED' AND last_active_at < ?))`).all(before(storage.retentionDays, 7), before(storage.completedRetentionDays, 3)).map((row) => row.id));
+    for (const table of ["compression_events", "acceleration_events"]) this.db.prepare(`DELETE FROM ${table} WHERE created_at < ?`).run(before(storage.statsRetentionDays, 30));
+    const cap = Number(storage.maxDbMiB || 256) * 1024 * 1024;
+    for (let excess = this.usedBytes() - cap; excess > 0; excess = this.usedBytes() - cap) {
+      const oldest = this.db.prepare(`SELECT x.id, x.byte_size FROM sources x JOIN sessions s ON s.id = x.session_id WHERE x.protected = 0 AND s.pinned = 0 AND s.status != 'ACTIVE' AND s.status NOT IN ${PROTECTED_STATUS} ORDER BY x.last_accessed_at ASC LIMIT 500`).all();
+      const ids = [];
+      // 본문이 chunks와 FTS에 한 번씩 있으므로 한 건이 최소 두 배를 차지한다.
+      for (const source of oldest) { if (excess <= 0) break; ids.push(source.id); excess -= source.byte_size * 2; }
+      if (!ids.length) break;
+      this.db.transaction(() => this.removeSources(ids))();
+    }
+    this.cleanRecovery(Number(storage.recoveryRetentionDays || 0) * day);
+    this.maintenance({ compact: true }); return this.stats();
+  }
+  // 원문 파일은 bm recover가 쓰므로 recoveryRetentionDays를 설정했을 때만 지운다.
+  cleanRecovery(maxAgeMs) {
+    if (!(maxAgeMs > 0)) return 0;
+    const dir = join(projectDir(this.root), "recovery"); let removed = 0;
+    if (!existsSync(dir)) return 0;
+    const kept = new Set(this.db.prepare(`SELECT x.original_path AS path FROM sources x JOIN sessions s ON s.id = x.session_id WHERE x.original_path IS NOT NULL AND (s.pinned = 1 OR s.status IN ${PROTECTED_STATUS})`).all().map((row) => row.path));
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      try { if (/^[a-f0-9]{64}$/.test(name) && !kept.has(path) && Date.now() - statSync(path).mtimeMs > maxAgeMs) { rmSync(path); removed += 1; } } catch {}
+    }
+    return removed;
+  }
+  maintenance({ compact = false } = {}) {
     try {
       const checkpoint = this.db.pragma("wal_checkpoint(TRUNCATE)");
       const busy = Array.isArray(checkpoint) ? checkpoint[0]?.busy : checkpoint?.busy;
       if (Number(busy) !== 0) return false;
-      this.db.pragma("incremental_vacuum(100)");
+      const page = (name) => this.db.pragma(name, { simple: true });
+      if (!page("freelist_count")) return true;
+      if (page("auto_vacuum") === 2) this.db.pragma("incremental_vacuum");
+      else if (compact && page("freelist_count") * page("page_size") > 4 * 1024 * 1024) { this.db.pragma("auto_vacuum = INCREMENTAL"); this.db.exec("VACUUM"); }
+      this.db.pragma("wal_checkpoint(TRUNCATE)"); // 여기서 파일이 실제로 줄어든다.
       return true;
     } catch { return false; }
   }
-  stats() { const dbSize = fileBytes(this.path) + fileBytes(`${this.path}-wal`) + fileBytes(`${this.path}-shm`); const compression = this.db.prepare("SELECT COUNT(*) AS events, COALESCE(SUM(saved_tokens), 0) AS saved_tokens, COALESCE(SUM(original_bytes - output_bytes), 0) AS saved_bytes, COALESCE(SUM(provider_visible), 0) AS provider_visible FROM compression_events").get(); return { path: this.path, dbBytes: dbSize, sessions: this.db.prepare("SELECT COUNT(*) AS count FROM sessions").get().count, sources: this.db.prepare("SELECT COUNT(*) AS count FROM sources").get().count, chunks: this.db.prepare("SELECT COUNT(*) AS count FROM chunks").get().count, compression }; }
+  // FTS5는 단어의 앞부분만 찾는다. 'Needle'로 rareNeedle을, '베이스'로 데이터베이스를 찾을 수 있게 본문을 훑는다.
+  // ponytail: 결과가 없을 때만 도는 전체 스캔. DB가 커져 느려지면 trigram 색인으로 바꾼다.
+  searchInside(query, sessionId, limit) {
+    const words = String(query).toLowerCase().split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).slice(0, 8);
+    if (words.some((word) => [...word].length < 2)) return [];
+    const where = words.map(() => "instr(lower(c.text), ?) > 0").join(" AND ");
+    return this.db.prepare(`SELECT c.source_id, c.ordinal, substr(c.text, max(1, instr(lower(c.text), ?) - 80), 240) AS excerpt FROM chunks c WHERE ${where} AND (? IS NULL OR c.source_id IN (SELECT id FROM sources WHERE session_id = ?)) ORDER BY c.id DESC LIMIT ?`)
+      .all(words[0], ...words, sessionId, sessionId, Math.max(1, Math.min(100, Number(limit) || 10)));
+  }
+  // 모델에 실제로 보인 교체만 센다. 한 건이 합계를 좌우하는지 알 수 있게 가장 큰 건도 돌려준다.
+  gain(days = 30) {
+    this.drainSpool();
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    const rows = (group) => this.db.prepare(`SELECT ${group} AS name, COUNT(*) AS events, SUM(original_bytes) AS original, SUM(output_bytes) AS output FROM compression_events WHERE provider_visible = 1 AND created_at >= ? GROUP BY 1 ORDER BY SUM(original_bytes - output_bytes) DESC`).all(since);
+    const largest = this.db.prepare("SELECT tool, command, original_bytes AS original, output_bytes AS output FROM compression_events WHERE provider_visible = 1 AND created_at >= ? ORDER BY original_bytes - output_bytes DESC LIMIT 1").get(since) || null;
+    return { days, total: rows("'total'")[0] || { name: "total", events: 0, original: 0, output: 0 }, providers: rows("provider"), tools: rows("tool"), daily: rows("substr(created_at, 1, 10)").sort((a, b) => a.name.localeCompare(b.name)), largest };
+  }
+  stats() {
+    this.drainSpool();
+    const count = (table) => this.db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count;
+    const compression = this.db.prepare("SELECT COUNT(*) AS events, COALESCE(SUM(saved_tokens), 0) AS saved_tokens, COALESCE(SUM(original_bytes - output_bytes), 0) AS saved_bytes, COALESCE(SUM(provider_visible), 0) AS provider_visible FROM compression_events").get();
+    const recovery = { files: 0, bytes: 0 };
+    try { for (const name of readdirSync(join(projectDir(this.root), "recovery"))) { recovery.files += 1; recovery.bytes += fileBytes(join(projectDir(this.root), "recovery", name)); } } catch {}
+    return { path: this.path, dbBytes: ["", "-wal", "-shm"].reduce((sum, suffix) => sum + fileBytes(this.path + suffix), 0), usedBytes: this.usedBytes(), sessions: count("sessions"), sources: count("sources"), chunks: count("chunks"), recovery, compression };
+  }
   doctor() { const stats = this.stats(); return { ...stats, sqlite: this.db.prepare("SELECT sqlite_version() AS version").get().version, journalMode: this.db.pragma("journal_mode", { simple: true }), fts5: true }; }
 }
 
