@@ -232,3 +232,11 @@
 - Windows GPU 카운터에서 MCP 유휴 5표본과 검색 158회 수행 중 5표본에 해당 프로세스의 GPU 엔진·VRAM 인스턴스가 없었다. NVIDIA 드라이버는 `power.draw`를 `N/A`로 보고했다. GPU·VRAM의 0 수치나 전력 절감률을 추정하지 않는다.
 - Claude 재인증 후 `claude-sonnet-5-6`에서 재검증했다. SessionStart와 MCP 연결이 성공했고, PostToolUse가 훅에 들어온 Bash stdout 30,000바이트를 336바이트로 교체했다. Claude가 받은 도구 결과와 최종 답변에 오류 문구와 복구 안내가 나타났다. 모델이 MCP `batch_search`로 `marker.txt`를 찾았으며, `bm recover`의 출력이 저장된 원문 및 SHA-256과 일치했다. 이 바이트 감소는 모델 토큰 절감률과 별개다.
 - 남은 항목은 macOS 실제 실행, 실제 provider 쿼터 소진 후 자동 재개, 전력 실측이다. 쿼터 재개는 모의 테스트 범위에서 확인했다.
+
+## 2026-12-26 Codex `hook timed out after 5s` 완화
+
+- 원인 후보: 설치된 Codex 플러그인 캐시(`0.2.4`)와 저장소의 `plugins/brain-muscle/hooks/hooks.json`에서 모든 hook이 `timeout: 5`(SessionEnd `3`)이고, `PreToolUse`·`PostToolUse`가 `matcher` 없이 모든 도구 호출마다 실행됨. 특히 Codex `PostToolUse`는 출력 교체를 지원하지 않아 아무 작업도 하지 않는데도 매 호출마다 `node` 기동 + `stdin` 전체 읽기/파싱(`readFileSync(0)` → `JSON.parse`)을 수행했음.
+- 수정:
+  - `plugins/brain-muscle/hooks/hooks.json`: Codex `PostToolUse` 제거, `PreToolUse`에 `matcher: "^(Read|read_file|view_file)$"` 추가, `timeout`을 `15`s(`SessionEnd` `10`s)로 상향.
+  - `scripts/native-hook.mjs`: `BM_INTERNAL_RUN_ID` 및 `codex PostToolUse`를 `readFileSync(0)`/`JSON.parse` 전에 즉시 종료하도록 fast-path 추가.
+- 검증/동기화: `npm run build` 통과, `npm test` 91/91 통과(실패 0). 전역 Codex 플러그인 캐시(`~/.codex/plugins/cache/brain-muscle/brain-muscle/0.2.4/`)에 `plugins/brain-muscle/hooks/hooks.json`·`scripts/native-hook.mjs` 동기화 및 SHA-256 해시 일치 확인. 이후 `tests/hook.test.mjs`에 Codex manifest(`PostToolUse` 제거·`PreToolUse` matcher·`timeout >= 10`) 회귀 테스트 추가(미실행). Codex에서 `/hooks` 재승인 필요.
