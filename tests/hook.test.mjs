@@ -174,6 +174,22 @@ test("PostToolUse matcher는 출력 축약 대상만 고른다", () => {
   for (const name of ["Read", "Edit", "NotebookEdit", "Agent"]) assert.doesNotMatch(name, matcher);
 });
 
+test("Codex hooks manifest는 PostToolUse를 빼고 PreToolUse를 읽기 도구로 한정하며 timeout 여유를 둔다", () => {
+  const manifest = JSON.parse(readFileSync(resolve(".codex-plugin/plugin.json"), "utf8"));
+  const { hooks } = JSON.parse(readFileSync(resolve(manifest.hooks), "utf8"));
+  assert.equal(hooks.PostToolUse, undefined);
+  const matcher = new RegExp(hooks.PreToolUse[0].matcher);
+  for (const name of ["Read", "read_file", "view_file"]) assert.match(name, matcher);
+  for (const name of ["Bash", "PowerShell", "Edit", "Grep"]) assert.doesNotMatch(name, matcher);
+  for (const [event, groups] of Object.entries(hooks)) {
+    for (const group of groups) {
+      for (const entry of group.hooks) {
+        assert.ok(entry.timeout >= 10, `${event} timeout=${entry.timeout}`);
+      }
+    }
+  }
+});
+
 test("답변 압축 세션 훅 3종은 언어·스타일·사용자 지정 문구·off 설정을 반영한다", () => {
   const root = mkdtempSync(join(tmpdir(), "bm-session-"));
   const runSession = (script, payload) => {

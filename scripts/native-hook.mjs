@@ -188,8 +188,10 @@ async function afterTool(input) {
 }
 
 async function main() {
+  if (process.env.BM_INTERNAL_RUN_ID) return null;
+  if (agent === "codex" && process.argv[3] === "PostToolUse") return null;
   const raw = readFileSync(0);
-  if (raw.length > MAX_INPUT || process.env.BM_INTERNAL_RUN_ID) return null;
+  if (raw.length > MAX_INPUT) return null;
   const input = JSON.parse(raw.toString("utf8") || "{}");
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const eventName = String(input.hook_event_name || input.event_name || input.event || process.argv[3] || "Unknown");
