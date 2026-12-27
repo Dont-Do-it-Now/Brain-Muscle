@@ -240,3 +240,38 @@
   - `plugins/brain-muscle/hooks/hooks.json`: Codex `PostToolUse` 제거, `PreToolUse`에 `matcher: "^(Read|read_file|view_file)$"` 추가, `timeout`을 `15`s(`SessionEnd` `10`s)로 상향.
   - `scripts/native-hook.mjs`: `BM_INTERNAL_RUN_ID` 및 `codex PostToolUse`를 `readFileSync(0)`/`JSON.parse` 전에 즉시 종료하도록 fast-path 추가.
 - 검증/동기화: `npm run build` 통과, `npm test` 91/91 통과(실패 0). 전역 Codex 플러그인 캐시(`~/.codex/plugins/cache/brain-muscle/brain-muscle/0.2.4/`)에 `plugins/brain-muscle/hooks/hooks.json`·`scripts/native-hook.mjs` 동기화 및 SHA-256 해시 일치 확인. 이후 `tests/hook.test.mjs`에 Codex manifest(`PostToolUse` 제거·`PreToolUse` matcher·`timeout >= 10`) 회귀 테스트 추가(미실행). Codex에서 `/hooks` 재승인 필요.
+
+## 2026-12-27 지속적 자율 개선 1~2사이클 (`.improvement/` 구축 및 핵심 버그 수정)
+
+- `.improvement/` 상태 관리 구조 11종(`GOAL`, `STATE.json`, `BACKLOG`, `NEXT`, `BASELINE`, `BENCHMARKS`, `FEATURE_GAP`, `REFERENCES`, `REJECTED`, `HISTORY`, `BLOCKERS`)과 [13_CONTINUOUS_GOAL_MODE.md](docs/13_CONTINUOUS_GOAL_MODE.md) 설계 문서 작성.
+- 외부 사례 조사(`rtk-ai/rtk`, `mksglu/context-mode`, Ralph Wiggum Loop) 결과를 `REFERENCES.md`/`FEATURE_GAP.md`에 반영.
+- 코드 수정(9개 파일, +121/-36):
+  - `src/spool.mjs`: `writeSpool` 원자적 쓰기(`replaceFile`), `claimSpool`/`commitSpool`/`releaseSpool` 선점 소비, 선점 시각 `utimesSync` 갱신, 5분 초과 `.claim` 자동 복구.
+  - `src/context-store.mjs`: `drainSpool` 커밋 후 삭제·원문 색인 실패 격리(데이터 유실 방지), `cleanRecovery` 1시간 초과 고아 `.tmp` 회수, `gain()`에 `processors`별 집계 추가.
+  - `src/session-hook.mjs`: `BM_INTERNAL_RUN_ID` 조기 반환을 `readFileSync(0)` 전으로 이동.
+  - `src/redact.mjs`: `AIza`, `glpat-`, `npm_`, URL 기본인증(`://user:pass@`) 마스킹 추가.
+  - `src/tool-compressor.mjs`: `boundedOutput()`의 탐색 `start` 줄 경계 정렬.
+  - `src/acceleration-core.mjs`: `outline()` 주석 줄 노이즈 필터링.
+  - `src/tool-router.mjs`: 미압축 이벤트 기록 전 `ensureSession()` 보장.
+  - `src/read-cache.mjs`: `replaceFile` 원자적 쓰기 전환.
+  - `src/config.mjs`: `writeConfig()` 숫자/범위 검증 강화(음수/NaN/Infinity 차단).
+- 검증 상태: 사용자 전역 규칙(빌드·테스트 임의 실행 금지)으로 `npm run build` 및 `npm test` 미실행(정적 검토 완료).
+- 다음 작업: 사용자 승인 시 빌드·테스트 1회 실행, 이후 3사이클(`IMP-016`, `IMP-011`, `IMP-015`, `IMP-013`).
+
+### 3사이클 (2026-12-27)
+- `src/cli.mjs` (`IMP-015`): `bm gain`에 `필터별`(`gain.processors`) 집계 출력 추가.
+- `src/tool-compressor.mjs` (`IMP-011`): `lint`(`eslint`/`biome`/`ruff`/`flake8`/`oxlint`)·`typecheck`(`tsc`/`mypy`/`pyright`) 전용 필터 추가(오류·경고·요약 줄 보존).
+- `tests/improvement-cycle.test.mjs` (`IMP-016`): `spool`, `drainSpool`, `cleanRecovery`, `redact`, `lint`/`typecheck`, `outline`, `writeConfig` 회귀 테스트 7종 작성.
+- 검증 상태: 2026-12-27 사용자 요청으로 1회 실행 완료 — `npm run build` 통과, `npm test` **99/99 통과** (`fail 0`, `8456.8ms`). 다음 작업은 4사이클(`IMP-013`).
+
+### 4사이클 (2026-12-27)
+- `IMP-013`: 선택적 FTS5 trigram 색인 구현(`contextOptimization.storage.trigramIndex`, 기본값 `false`). `index()` 지연 생성·색인, `search()`의 `searchTrigram()`(3자 이상) → `searchInside()`(2자 이하) fallback, `removeSources()` 동시 삭제, `doctor().trigram` 보고.
+- 문서: [ADR-002-OPTIONAL-TRIGRAM-INDEX.md](docs/ADR-002-OPTIONAL-TRIGRAM-INDEX.md) 작성.
+- 테스트: [improvement-cycle.test.mjs](tests/improvement-cycle.test.mjs)에 trigram 회귀 테스트 추가(미실행).
+- 검증 상태: 4사이클 변경분은 빌드·테스트 미실행(사용자 요청 시 1회 실행 대기).
+
+### 5사이클 (2026-12-27)
+- `IMP-017`: [continuous-goal.mjs](src/continuous-goal.mjs) 런타임 구현(`initContinuousGoal`, `readContinuousGoalStatus`, `recordCycleOutcome` + `circuitBreakerMaxNoProgress`), `config.mjs` `continuousGoal` 스키마·검증, `bm goal status|init|record` CLI 추가.
+- `IMP-018`: `ContextStore.backfillTrigram()` 및 `bm context trigram status|rebuild` CLI 추가(기존 청크 소급 색인, 중복 재실행 안전).
+- `IMP-019`: [improvement-cycle.test.mjs](tests/improvement-cycle.test.mjs)에 5사이클 회귀 테스트 3종 추가.
+- 검증 상태: 2026-12-27 사용자 요청으로 1회 실행 완료 — `npm run build` 통과, `npm test` **103/103 통과** (`fail 0`, `7957.6ms`). 정책·외부 환경 제약 항목(`ctx_resume`, 임의 언어 샌드박스, macOS 실실행, 실제 quota 소진 검증)은 `.improvement/BLOCKERS.md`에 보류 유지.

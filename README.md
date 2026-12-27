@@ -75,7 +75,7 @@ agy plugin enable brain-muscle
 agy plugin list --json
 ```
 
-The `/bm:orchestrate`, `/bm:status`, `/bm:config` commands (`bm-orchestrate`, `bm-status`, `bm-config` skills in Codex and AGY) are installed separately with `bm setup --apply`. The plugin provides the `brain-muscle-acceleration` MCP server, and the `brain-muscle-snapshot` SessionStart hook. To update to the latest remote branch, reinstall the plugin:
+The `/bm:orchestrate`, `/bm:status`, `/bm:config`, `/bm:goal` commands (`bm-orchestrate`, `bm-status`, `bm-config`, `bm-goal` skills in Codex and AGY) are installed separately with `bm setup --apply`. The plugin provides the `brain-muscle-acceleration` MCP server, and the `brain-muscle-snapshot` SessionStart hook. To update to the latest remote branch, reinstall the plugin:
 
 ```sh
 agy plugin uninstall brain-muscle
@@ -165,7 +165,7 @@ Installed, authenticated, connected, and runnable are reported separately. An au
 Brain & Muscle exposes local tool routing through stdio MCP. `ctx_execute` runs commands from an allowlist. Use it only with trusted commands and arguments since tools such as Node and npm can execute scripts with the current user's permissions. Output compression follows `context.enabled` and `context.compression`. When compression meets the configured minimum savings after including the recovery notice, BM stores the original and returns a recovery reference. `ctx_index`, `ctx_search`, and `ctx_stats` expose the searchable context and compression metrics.
 
 ```sh
-bm gain              # tool output kept out of the context, last 30 days
+bm gain              # tool output kept out of the context, last 30 days (by CLI, tool, filter, day)
 bm gain --days 7 --json
 bm acceleration status
 ```
@@ -177,8 +177,11 @@ This command reports provider capability, observed routing metrics, provider-vis
 #### Claude Code hook behavior
 
 - `context.compression.filters.search` (default `true`): groups `grep`/`rg`/`findstr`/`Select-String` and Grep tool output by file.
+- `lint` (`eslint`/`biome`/`ruff`/`flake8`/`oxlint`) and `typecheck` (`tsc`/`mypy`/`pyright`) filters strip progress/metadata noise while preserving errors, warnings, diagnostics, and summaries.
 - `context.dedupeReads` (default `true`): blocks a repeated Read of an unchanged range once; the next identical Read passes.
-- A blocked large code or Markdown file comes with a short symbol outline.
+- A blocked large code or Markdown file comes with a short symbol outline (comments excluded).
+- Recovery files under `.bm/recovery/` are written atomically; orphaned `.tmp` files older than 1 hour are automatically reclaimed during cleanup.
+- Hook events are spooled atomically to `.bm/spool/` using claim-then-commit semantics so failed DB writes do not drop records.
 
 Ideas (reimplemented, no code copied) come from read-once, token-optimizer, aider, and [RTK](https://github.com/rtk-ai/rtk).
 
@@ -205,13 +208,43 @@ some-command | bm context index SESSION_ID --kind tool-output --label build-log
 bm context search "error code" --session SESSION_ID
 bm context benchmark record sample --mode baseline --provider codex --source provider --provider-visible true --input 12000 --output 500
 bm context benchmark record sample --mode bm --provider codex --source provider --provider-visible true --input 8400 --output 500
-bm context benchmark report sample --task "동일 작업 비교"
+bm context benchmark report sample --task "same task comparison"
+bm context trigram status
+bm context trigram rebuild   # backfill existing chunks into the optional trigram index
 bm context stats
 bm context gc
 bm context doctor
 ```
 
+By default, substring fallback scans `chunks` when FTS5 prefix search returns no hits. To accelerate substring search for queries of 3+ characters on large databases, opt in to the FTS5 trigram index:
+
+```sh
+bm config set contextOptimization.storage.trigramIndex true
+bm context trigram rebuild
+```
+
+Queries shorter than 3 characters continue to fall back to the full chunk scan. `bm context doctor` reports whether the trigram table is present.
+
 Provider-visible savings require an accepted replacement or an MCP route that the host actually used. Hook-only records, local estimates, and unsupported Codex/AGY replacement paths are reported separately.
+
+## Continuous Goal Mode
+
+Brain & Muscle supports local, file-based tracking for iterative autonomous improvement cycles without adding a background daemon or GUI. Use `/bm:goal` in Claude Code, `bm-goal` in Codex/AGY, or the `bm goal` CLI directly:
+
+```sh
+bm goal init --goal "Improve reliability and compression"  # creates .improvement/STATE.json (preserves existing)
+bm goal status                                             # shows cycle state, research schedule, and circuit breaker
+bm goal record --progress true --note "Cycle completed"
+bm goal record --progress false --note "No actionable items"
+```
+
+After `continuousGoal.circuitBreakerMaxNoProgress` (default `2`) consecutive cycles without progress, status automatically transitions to `needs_user` to prevent wasted token usage. Configure it under `continuousGoal` in `config.json`:
+
+- `continuousGoal.enabled` (default `false`)
+- `continuousGoal.stateDir` (default `".improvement"`)
+- `continuousGoal.maxCyclesPerRun` (default `3`)
+- `continuousGoal.externalResearchCycle` (`"every_cycle"` | `"every_3_cycles"` | `"every_5_cycles"` | `"when_exhausted"`, default `"when_exhausted"`)
+- `continuousGoal.circuitBreakerMaxNoProgress` (default `2`)
 
 ## Handoff contracts
 
@@ -232,10 +265,10 @@ Contracts contain the goal, related files, constraints, and acceptance criteria.
 The orchestrator keeps the existing Single mode and adds an explicit Planner/Executor run:
 
 ```sh
-bm orchestrate create --goal "작업 목표" --brain codex   # brain과 muscle은 같은 CLI
+bm orchestrate create --goal "Task goal" --brain codex   # brain and muscle must use the same CLI
 bm orchestrate list
 bm orchestrate status <run-id>
-bm orchestrate retry <run-id>   # reset 시각과 backoff 도래 후
+bm orchestrate retry <run-id>   # after reset time and backoff have elapsed
 bm orchestrate execute <run-id>
 ```
 
