@@ -7,9 +7,9 @@ const STATUS = { session_end: "ended", stop: "stopped" };
 
 // Claude·Codex 세션 hook의 공통 처리. 어떤 오류도 host 세션을 막지 않는다.
 export async function runSessionHook(host, event = "unknown") {
+  if (process.env.BM_INTERNAL_RUN_ID) return;
   let payload = {};
   try { payload = JSON.parse(readFileSync(0, "utf8")) || {}; } catch {}
-  if (process.env.BM_INTERNAL_RUN_ID) return;
   const root = projectRoot(typeof payload.cwd === "string" && payload.cwd ? payload.cwd : process.cwd());
   const sessionId = safeSessionId(payload); const session = payload.session_id || payload.sessionId;
   const metadata = {};

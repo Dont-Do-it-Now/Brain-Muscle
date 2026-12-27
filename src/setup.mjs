@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectProviders } from "./providers.mjs";
 
-const commands = ["orchestrate", "status", "config"];
+const commands = ["orchestrate", "status", "config", "goal"];
 const source = (path) => fileURLToPath(new URL(path, import.meta.url));
 // Claude Code는 /bm:<이름> 명령. Codex와 AGY는 namespace가 없어 bm-<이름> Skill이며 ~/.agents/skills를 함께 읽는다.
 function installFiles(provider) {

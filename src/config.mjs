@@ -25,6 +25,17 @@ export const DEFAULT_CONFIG = {
   resume: { enabled: false, scope: "task", max_retries: 3 },
   retry: { enabled: false, baseMs: 30000, maxMs: 3600000, jitterMs: 0, graceMs: 60000 },
   guardrails: { max_attempts: 10, max_parallel: 3, max_runtime_minutes: 30 },
+  continuousGoal: {
+    enabled: false,
+    stateDir: ".improvement",
+    maxCyclesPerRun: 3,
+    autoDiscoverNext: true,
+    independentReview: true,
+    externalResearchCycle: "when_exhausted",
+    fallbackOnQuota: true,
+    autoResumeOnQuotaReset: true,
+    circuitBreakerMaxNoProgress: 2,
+  },
   context: {
     enabled: true,
     preserve_original: true,
@@ -51,7 +62,8 @@ export const DEFAULT_CONFIG = {
     storage: {
       maxDbMiB: 256, maxSourceMiB: 16, minFreeDiskMiB: 512,
       retentionDays: 7, completedRetentionDays: 3, maxCheckpointsPerSession: 5,
-      statsRetentionDays: 30, recoveryRetentionDays: 0, activeSessionProtection: true, pinExempt: true,
+      statsRetentionDays: 30, recoveryRetentionDays: 0, trigramIndex: false,
+      activeSessionProtection: true, pinExempt: true,
     },
   },
 };
@@ -168,6 +180,19 @@ export function writeConfig(value, scope = "project", root = projectRoot()) {
   if (value.language !== undefined && !["auto", "ko", "en"].includes(value.language)) throw new Error("language는 auto, ko 또는 en이어야 합니다.");
   if (value.mode !== undefined && (!Number.isInteger(value.mode) || value.mode < 1 || value.mode > 5)) throw new Error("mode는 1부터 5까지의 정수여야 합니다.");
   if (value.resume?.scope !== undefined && !["task", "session"].includes(value.resume.scope)) throw new Error("resume.scope는 task 또는 session이어야 합니다.");
+  const nonNegative = (v, label) => {
+    if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) throw new Error(`${label}는 0 이상의 유한한 숫자여야 합니다.`);
+  };
+  nonNegative(value.context?.maxReadKiB, "context.maxReadKiB");
+  nonNegative(value.context?.maxReadLines, "context.maxReadLines");
+  nonNegative(value.context?.compression?.maxChars, "context.compression.maxChars");
+  nonNegative(value.context?.compression?.minSavedBytes, "context.compression.minSavedBytes");
+  nonNegative(value.contextOptimization?.storage?.retentionDays, "contextOptimization.storage.retentionDays");
+  nonNegative(value.continuousGoal?.maxCyclesPerRun, "continuousGoal.maxCyclesPerRun");
+  nonNegative(value.continuousGoal?.circuitBreakerMaxNoProgress, "continuousGoal.circuitBreakerMaxNoProgress");
+  if (value.continuousGoal?.externalResearchCycle !== undefined && !["every_cycle", "every_3_cycles", "every_5_cycles", "when_exhausted"].includes(value.continuousGoal.externalResearchCycle)) {
+    throw new Error("continuousGoal.externalResearchCycle 값이 올바르지 않습니다.");
+  }
   const path = configPath(scope, root);
   // 읽지 못한 파일을 덮어쓰면 기존 설정이 사라진다.
   if (existsSync(path)) {

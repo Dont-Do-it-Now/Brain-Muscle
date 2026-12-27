@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { replaceFile } from "./atomic.mjs";
 import { ensureDataDir, projectDir } from "./config.mjs";
 
 // 세션 ID를 그대로 경로에 쓰면 '..'로 다른 상태 파일을 지울 수 있어 해시로만 만든다.
@@ -15,7 +16,7 @@ export function checkRepeatRead(root, { sessionId, agentId, file, offset, limit,
   try { last = JSON.parse(readFileSync(path, "utf8")); } catch {}
   const denied = last?.mtimeMs === stat.mtimeMs && last?.size === stat.size && !last.denied;
   ensureDataDir(root, "state", "reads", hash(String(sessionId)));
-  writeFileSync(path, JSON.stringify({ mtimeMs: stat.mtimeMs, size: stat.size, denied }), { mode: 0o600 });
+  replaceFile(path, JSON.stringify({ mtimeMs: stat.mtimeMs, size: stat.size, denied }), 0o600);
   return denied;
 }
 

@@ -20,7 +20,8 @@ function help(topic) {
     handoff: "  handoff check --to <provider>\n                        핸드오프 가능 상태 확인\n  handoff create --to <provider> --goal \"<목표>\"\n                        핸드오프 계약 생성",
     compress: "  compress              stdin 내용을 축약하고 결과를 stdout으로 출력",
     recover: "  recover sha256:<hash> 저장된 원문 복구",
-    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  gain [--days 30]      줄인 도구 출력 크기(--json 지원)\n  context restore <id>  저장된 문맥 복구\n  context gc            보존 기간이 지난 기록 정리\n  context doctor        문맥 저장소 진단",
+    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  gain [--days 30]      줄인 도구 출력 크기(--json 지원)\n  context restore <id>  저장된 문맥 복구\n  context trigram status|rebuild\n                        선택적 trigram 색인 상태·소급 색인\n  context gc            보존 기간이 지난 기록 정리\n  context doctor        문맥 저장소 진단",
+    goal: "  goal status           지속 개선 상태(.improvement/STATE.json) 확인\n  goal init [--goal <목표>]\n                        지속 개선 상태 파일 초기화(기존 파일 보존)\n  goal record --progress true|false [--note <메모>]\n                        사이클 결과 기록 및 circuit breaker 갱신",
     run: "  run codex [인자...]   Codex CLI 실행\n  run claude [인자...]  Claude CLI 실행",
     tui: "  tui                   대화형 TUI 실행",
     orchestrate: "  orchestrate create --goal <목표> [--brain <cli>] [--muscle <같은 cli>]\n                        CLI를 생략하면 orchestrator.brain/muscle.provider 설정 사용\n  orchestrate list      실행 목록\n  orchestrate execute|status|retry <id>\n  orchestrate recover   중단된 실행을 NEEDS_USER로 전환",
@@ -41,6 +42,7 @@ function help(topic) {
     run: "provider CLI 실행",
     tui: "대화형 화면 실행",
     orchestrate: "Brain/Muscle 작업 조정",
+    goal: "지속 개선 상태 관리",
   }).map(([name, description]) => `  ${name.padEnd(12)} ${description}`).join("\n")}\n\n예시:\n  bm status\n  bm context measure < input.txt\n  bm run codex \"작업 내용\"\n\n명령별 도움말: bm <명령> --help 또는 bm help <명령>`);
 }
 function parseConfigScope(input) {
@@ -133,7 +135,10 @@ async function main() {
     const show = ({ events, original, output }) => `${size(original)} → ${size(output)} (${Math.round((1 - output / original) * 100)}% 감소, ${events}회)`;
     const saved = ({ original, output }) => original - output;
     console.log(`최근 ${days}일 도구 출력: ${show(gain.total)}`);
-    for (const [title, rows] of [["CLI별", gain.providers], ["도구별", gain.tools.slice(0, 8)], ["날짜별", gain.daily.slice(-14)]]) console.log(`\n${title}\n${rows.map((row) => `  ${row.name}: ${show(row)}`).join("\n")}`);
+    for (const [title, rows] of [["CLI별", gain.providers], ["도구별", gain.tools.slice(0, 8)], ["필터별", gain.processors || []], ["날짜별", gain.daily.slice(-14)]]) {
+      if (!rows.length) continue;
+      console.log(`\n${title}\n${rows.map((row) => `  ${row.name}: ${show(row)}`).join("\n")}`);
+    }
     const share = Math.round(saved(gain.largest) / saved(gain.total) * 100);
     if (gain.total.events > 1 && share >= 50) console.log(`\n주의: 절감량의 ${share}%가 한 번의 실행에서 나왔습니다(${gain.largest.tool}, ${size(gain.largest.original)}). 나머지 ${gain.total.events - 1}회는 ${size(saved(gain.total) - saved(gain.largest))}를 줄였습니다.`);
     return console.log("\n도구 출력의 크기만 비교한 값입니다. CLI가 원래 자르는 양은 빼지 않았고, 요금 절감률과 다릅니다.");
@@ -174,10 +179,28 @@ async function main() {
       if (action === "unpin" && args[1]) { store.pinSession(args[1], false); return console.log(`세션 고정 해제됨: ${args[1]}`); }
       if (action === "purge" && args[1]) { return console.log(JSON.stringify({ removed_sources: store.purge(args[1]) })); }
       if (action === "gc") return console.log(JSON.stringify(store.gc(), null, 2));
+      if (action === "trigram") {
+        const sub = args[1] || "status";
+        if (sub === "status") return console.log(JSON.stringify({ enabled: store.trigramEnabled(), table: store.hasTrigramTable() }, null, 2));
+        if (sub === "rebuild") return console.log(JSON.stringify({ indexed: store.backfillTrigram(), table: true }, null, 2));
+        throw new Error("사용법: bm context trigram status|rebuild");
+      }
       if (action === "doctor") return console.log(JSON.stringify(store.doctor(), null, 2));
       if (action === "stats") return console.log(JSON.stringify(store.stats(), null, 2));
-      throw new Error("사용법: bm context session|index|search|restore|pin|unpin|purge|gc|stats|doctor ...");
+      throw new Error("사용법: bm context session|index|search|restore|pin|unpin|purge|trigram|gc|stats|doctor ...");
     } finally { store.close(); }
+  }
+  if (command === "goal") {
+    const { initContinuousGoal, readContinuousGoalStatus, recordCycleOutcome } = await import("./continuous-goal.mjs");
+    const action = args[0] || "status";
+    if (action === "status") return console.log(JSON.stringify(readContinuousGoalStatus(root), null, 2));
+    if (action === "init") return console.log(JSON.stringify(initContinuousGoal(root, { goal: value(args, "--goal") || "" }), null, 2));
+    if (action === "record") {
+      const progressArg = value(args, "--progress");
+      if (progressArg !== "true" && progressArg !== "false") throw new Error("사용법: bm goal record --progress true|false [--note <메모>]");
+      return console.log(JSON.stringify(recordCycleOutcome(root, { madeProgress: progressArg === "true", notes: value(args, "--note") || "" }), null, 2));
+    }
+    throw new Error("사용법: bm goal status | init [--goal <목표>] | record --progress true|false [--note <메모>]");
   }
   if (command === "tui") return (await import("./tui.mjs")).runTui();
   if (command === "orchestrate") {

@@ -86,7 +86,9 @@ function linesFor(text, startLine, endLine) {
 
 export function outline(text) {
   return text.split(/\r?\n/).map((line, index) => {
-    if (/\b(class|function|interface|type|enum|struct|fn|def|export)\b/.test(line)) return `${index + 1}: ${line.trim().slice(0, 240)}`;
+    const trimmed = line.trim();
+    if (!trimmed || /^(?:\/\/|\/\*|\*\/|\*(?:\s|$)|#\s)/.test(trimmed)) return null;
+    if (/\b(class|function|interface|type|enum|struct|fn|def|export)\b/.test(trimmed)) return `${index + 1}: ${trimmed.slice(0, 240)}`;
     return null;
   }).filter(Boolean);
 }

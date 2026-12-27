@@ -4,7 +4,7 @@ import fs, { existsSync, readdirSync, readFileSync, rmSync, statSync } from "nod
 import { join } from "node:path";
 import { ensureDataDir, loadConfig, projectDir, projectRoot } from "./config.mjs";
 import { redact } from "./redact.mjs";
-import { pendingSpool, takeSpool } from "./spool.mjs";
+import { claimSpool, commitSpool, pendingSpool, releaseSpool } from "./spool.mjs";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -100,27 +100,44 @@ export class ContextStore {
     this.drainSpool({ budgetMs: drainBudgetMs });
   }
   close() { this.db.close(); }
-  // hook이 파일로 남긴 압축 기록을 옮긴다. 실패해도 저장소 사용은 막지 않는다.
+  // hook이 파일로 남긴 압축 기록을 옮긴다. DB 커밋에 성공한 뒤에야 파일을 지우므로 실패해도 유실되지 않는다.
   drainSpool({ limit = 500, budgetMs = Infinity } = {}) {
     const deadline = Date.now() + budgetMs; const names = pendingSpool(this.root).slice(0, limit);
     if (!names.length) return 0;
+    const claimed = [];
+    for (const name of names) {
+      if (Date.now() > deadline) break;
+      const item = claimSpool(this.root, name);
+      if (item) claimed.push(item);
+    }
+    if (!claimed.length) return 0;
     const tx = this.db.transaction(() => {
       let moved = 0;
-      for (const name of names) {
-        if (Date.now() > deadline) break;
-        const record = takeSpool(this.root, name);
+      for (const item of claimed) {
+        const record = item.record;
         if (!record?.sessionId || !record.compression) continue;
-        try {
-          this.ensureSession({ id: record.sessionId, provider: record.provider });
-          this.recordCompression({ ...record.compression, sessionId: record.sessionId, provider: record.provider, at: record.at });
-          const hash = record.source?.reference?.match(/^sha256:([a-f0-9]{64})$/)?.[1];
-          if (hash) { const originalPath = join(projectDir(this.root), "recovery", hash); this.indexCompressedSource(record.sessionId, readFileSync(originalPath, "utf8"), { label: record.source.label, originalPath }); }
-          moved += 1;
-        } catch {}
+        this.ensureSession({ id: record.sessionId, provider: record.provider });
+        this.recordCompression({ ...record.compression, sessionId: record.sessionId, provider: record.provider, at: record.at });
+        const hash = record.source?.reference?.match(/^sha256:([a-f0-9]{64})$/)?.[1];
+        if (hash) {
+          const originalPath = join(projectDir(this.root), "recovery", hash);
+          // 원문 파일이 이미 지워졌거나 읽을 수 없어도 압축 통계까지 롤백하지 않는다.
+          if (existsSync(originalPath)) {
+            try { this.indexCompressedSource(record.sessionId, readFileSync(originalPath, "utf8"), { label: record.source.label, originalPath }); } catch {}
+          }
+        }
+        moved += 1;
       }
       return moved;
     });
-    try { return tx.immediate(); } catch { return 0; }
+    try {
+      const moved = tx.immediate();
+      for (const item of claimed) commitSpool(item);
+      return moved;
+    } catch {
+      for (const item of claimed) releaseSpool(item);
+      return 0;
+    }
   }
   createSession({ provider = "unknown", hostSessionId = null, id = randomUUID() } = {}) {
     const timestamp = now();
@@ -184,16 +201,48 @@ export class ContextStore {
   }
   updateRetry(id, status) { return this.db.prepare("UPDATE retry_jobs SET status = ? WHERE id = ? AND status = 'SCHEDULED'").run(status, id).changes === 1; }
   setRetryStatus(id, status) { return this.db.prepare("UPDATE retry_jobs SET status = ? WHERE id = ?").run(status, id).changes === 1; }
+  trigramEnabled() {
+    return loadConfig(this.root).contextOptimization?.storage?.trigramIndex === true;
+  }
+  hasTrigramTable() {
+    return Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts_trigram'").get());
+  }
+  ensureTrigramIndex() {
+    if (this.hasTrigramTable()) return true;
+    this.db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts_trigram USING fts5(text, source_id UNINDEXED, ordinal UNINDEXED, tokenize='trigram')");
+    return true;
+  }
+  // 기존 chunks 중 아직 trigram 색인에 없는 행을 소급 추가한다.
+  backfillTrigram() {
+    this.ensureTrigramIndex();
+    const missing = this.db.prepare(`
+      SELECT c.source_id, c.ordinal, c.text
+      FROM chunks c
+      WHERE NOT EXISTS (
+        SELECT 1 FROM chunks_fts_trigram t
+        WHERE t.source_id = c.source_id AND t.ordinal = c.ordinal
+      )
+    `).all();
+    if (!missing.length) return 0;
+    const insert = this.db.prepare("INSERT INTO chunks_fts_trigram (text, source_id, ordinal) VALUES (?, ?, ?)");
+    const tx = this.db.transaction(() => {
+      for (const row of missing) insert.run(row.text, row.source_id, row.ordinal);
+    });
+    tx();
+    return missing.length;
+  }
   index(sessionId, text, { kind = "tool-output", label = "stdin", originalPath = null, maintain = true } = {}) {
     const config = loadConfig(this.root); const limit = Number(config.contextOptimization?.storage?.maxSourceMiB || 16) * 1024 * 1024;
     const size = bytes(text); if (size > limit) return { stored: false, reason: "source-too-large", maxBytes: limit };
     if (this.lowDisk(config)) return { stored: false, reason: "low-disk-space" };
     const redacted = redact(text);
     const sourceId = randomUUID(); const timestamp = now(); const chunkSize = 12000;
+    const useTrigram = config.contextOptimization?.storage?.trigramIndex === true && this.ensureTrigramIndex();
     const insertSource = this.db.prepare("INSERT INTO sources (id, session_id, kind, label, content_hash, byte_size, created_at, last_accessed_at, original_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const insertChunk = this.db.prepare("INSERT INTO chunks (source_id, ordinal, text, byte_size, checksum) VALUES (?, ?, ?, ?, ?)");
     const insertFts = this.db.prepare("INSERT INTO chunks_fts (text, source_id, ordinal) VALUES (?, ?, ?)");
-    const tx = this.db.transaction(() => { insertSource.run(sourceId, sessionId, kind, label ? redact(label) : null, "sha256:" + hash(text), size, timestamp, timestamp, originalPath); let ordinal = 0; for (let i = 0; i < redacted.length; i += chunkSize) { const part = redacted.slice(i, i + chunkSize); insertChunk.run(sourceId, ordinal, part, bytes(part), "sha256:" + hash(part)); insertFts.run(part, sourceId, ordinal); ordinal += 1; } });
+    const insertTrigram = useTrigram ? this.db.prepare("INSERT INTO chunks_fts_trigram (text, source_id, ordinal) VALUES (?, ?, ?)") : null;
+    const tx = this.db.transaction(() => { insertSource.run(sourceId, sessionId, kind, label ? redact(label) : null, "sha256:" + hash(text), size, timestamp, timestamp, originalPath); let ordinal = 0; for (let i = 0; i < redacted.length; i += chunkSize) { const part = redacted.slice(i, i + chunkSize); insertChunk.run(sourceId, ordinal, part, bytes(part), "sha256:" + hash(part)); insertFts.run(part, sourceId, ordinal); if (insertTrigram) insertTrigram.run(part, sourceId, ordinal); ordinal += 1; } });
     tx(); this.touchSession(sessionId); if (maintain) this.gc();
     return { stored: true, handle: `bm://${safeProject(this.root)}/${sessionId}/${sourceId}#0`, sourceId, bytes: size };
   }
@@ -212,8 +261,20 @@ export class ContextStore {
     let rows = [];
     try { rows = run(String(query)); } catch (error) { if (!/fts5|no such column|unterminated/i.test(error.message)) throw error; }
     if (!rows.length && words) rows = run(words);
+    if (!rows.length && words) rows = this.searchTrigram(query, sessionId, limit);
     if (!rows.length && words) rows = this.searchInside(query, sessionId, limit);
     return rows.map((row) => ({ ...row, handle: `bm://${safeProject(this.root)}/${sessionId || "*"}/${row.source_id}#${row.ordinal}` }));
+  }
+  // 선택적 trigram 색인(3자 이상 부분 일치 전용). 테이블이 없거나 짧은 단어면 빈 배열을 돌려 searchInside로 fallback한다.
+  searchTrigram(query, sessionId, limit) {
+    if (!this.hasTrigramTable()) return [];
+    const terms = String(query || "").split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).slice(0, 8);
+    if (!terms.length || terms.some((word) => [...word].length < 3)) return [];
+    const match = terms.map((word) => `"${word.replaceAll('"', "")}"`).join(" ");
+    try {
+      return this.db.prepare(`SELECT source_id, ordinal, snippet(chunks_fts_trigram, 0, '[', ']', '…', 24) AS excerpt FROM chunks_fts_trigram WHERE chunks_fts_trigram MATCH ? AND (? IS NULL OR source_id IN (SELECT id FROM sources WHERE session_id = ?)) ORDER BY rank LIMIT ?`)
+        .all(match, sessionId, sessionId, Math.max(1, Math.min(100, Number(limit) || 10)));
+    } catch { return []; }
   }
   restore(sourceId, ordinal = null) {
     this.db.prepare("UPDATE sources SET last_accessed_at = ? WHERE id = ?").run(now(), sourceId);
@@ -223,6 +284,7 @@ export class ContextStore {
   removeSources(ids) {
     const list = JSON.stringify(ids);
     this.db.prepare("DELETE FROM chunks_fts WHERE source_id IN (SELECT value FROM json_each(?))").run(list);
+    if (this.hasTrigramTable()) this.db.prepare("DELETE FROM chunks_fts_trigram WHERE source_id IN (SELECT value FROM json_each(?))").run(list);
     this.db.prepare("DELETE FROM sources WHERE id IN (SELECT value FROM json_each(?))").run(list);
   }
   removeSessions(sessionIds) {
@@ -258,14 +320,21 @@ export class ContextStore {
     this.maintenance({ compact: true }); return this.stats();
   }
   // 원문 파일은 bm recover가 쓰므로 recoveryRetentionDays를 설정했을 때만 지운다.
+  // 강제 종료로 남은 고아 .tmp 파일은 보존 설정과 무관하게 1시간이 지나면 회수한다.
   cleanRecovery(maxAgeMs) {
-    if (!(maxAgeMs > 0)) return 0;
     const dir = join(projectDir(this.root), "recovery"); let removed = 0;
     if (!existsSync(dir)) return 0;
-    const kept = new Set(this.db.prepare(`SELECT x.original_path AS path FROM sources x JOIN sessions s ON s.id = x.session_id WHERE x.original_path IS NOT NULL AND (s.pinned = 1 OR s.status IN ${PROTECTED_STATUS})`).all().map((row) => row.path));
+    const nowMs = Date.now();
+    const orphanTmpAgeMs = 60 * 60 * 1000;
+    const kept = maxAgeMs > 0
+      ? new Set(this.db.prepare(`SELECT x.original_path AS path FROM sources x JOIN sessions s ON s.id = x.session_id WHERE x.original_path IS NOT NULL AND (s.pinned = 1 OR s.status IN ${PROTECTED_STATUS})`).all().map((row) => row.path))
+      : null;
     for (const name of readdirSync(dir)) {
       const path = join(dir, name);
-      try { if (/^[a-f0-9]{64}$/.test(name) && !kept.has(path) && Date.now() - statSync(path).mtimeMs > maxAgeMs) { rmSync(path); removed += 1; } } catch {}
+      try {
+        if (/^[a-f0-9]{64}\.\d+\.\d+\.tmp$/.test(name) && nowMs - statSync(path).mtimeMs > orphanTmpAgeMs) { rmSync(path, { force: true }); removed += 1; continue; }
+        if (kept && /^[a-f0-9]{64}$/.test(name) && !kept.has(path) && nowMs - statSync(path).mtimeMs > maxAgeMs) { rmSync(path, { force: true }); removed += 1; }
+      } catch {}
     }
     return removed;
   }
@@ -297,7 +366,7 @@ export class ContextStore {
     const since = new Date(Date.now() - days * 86400000).toISOString();
     const rows = (group) => this.db.prepare(`SELECT ${group} AS name, COUNT(*) AS events, SUM(original_bytes) AS original, SUM(output_bytes) AS output FROM compression_events WHERE provider_visible = 1 AND created_at >= ? GROUP BY 1 ORDER BY SUM(original_bytes - output_bytes) DESC`).all(since);
     const largest = this.db.prepare("SELECT tool, command, original_bytes AS original, output_bytes AS output FROM compression_events WHERE provider_visible = 1 AND created_at >= ? ORDER BY original_bytes - output_bytes DESC LIMIT 1").get(since) || null;
-    return { days, total: rows("'total'")[0] || { name: "total", events: 0, original: 0, output: 0 }, providers: rows("provider"), tools: rows("tool"), daily: rows("substr(created_at, 1, 10)").sort((a, b) => a.name.localeCompare(b.name)), largest };
+    return { days, total: rows("'total'")[0] || { name: "total", events: 0, original: 0, output: 0 }, providers: rows("provider"), tools: rows("tool"), processors: rows("COALESCE(processor, 'generic')"), daily: rows("substr(created_at, 1, 10)").sort((a, b) => a.name.localeCompare(b.name)), largest };
   }
   stats() {
     this.drainSpool();
@@ -307,6 +376,6 @@ export class ContextStore {
     try { for (const name of readdirSync(join(projectDir(this.root), "recovery"))) { recovery.files += 1; recovery.bytes += fileBytes(join(projectDir(this.root), "recovery", name)); } } catch {}
     return { path: this.path, dbBytes: ["", "-wal", "-shm"].reduce((sum, suffix) => sum + fileBytes(this.path + suffix), 0), usedBytes: this.usedBytes(), sessions: count("sessions"), sources: count("sources"), chunks: count("chunks"), recovery, compression };
   }
-  doctor() { const stats = this.stats(); return { ...stats, sqlite: this.db.prepare("SELECT sqlite_version() AS version").get().version, journalMode: this.db.pragma("journal_mode", { simple: true }), fts5: true }; }
+  doctor() { const stats = this.stats(); return { ...stats, sqlite: this.db.prepare("SELECT sqlite_version() AS version").get().version, journalMode: this.db.pragma("journal_mode", { simple: true }), fts5: true, trigram: this.hasTrigramTable() }; }
 }
 

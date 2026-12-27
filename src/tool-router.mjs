@@ -58,7 +58,10 @@ export async function routeToolRequest(request = {}, { cwd, provider = "unknown"
   const outputTokens = Math.ceil(outputBytes / 4);
   const savedTokens = originalTokens - outputTokens;
   const processor = measured?.processor || "generic";
-  if (store) store.recordCompression({ sessionId, runId, provider, tool: "execute", command: classification.command, processor, originalBytes, outputBytes, originalTokens, outputTokens, savedTokens, status: result.status, replacementAccepted: changed, providerVisible: true, recoveryReference, source: "mcp" });
+  if (store) {
+    if (sessionId) store.ensureSession({ id: sessionId, provider });
+    store.recordCompression({ sessionId, runId, provider, tool: "execute", command: classification.command, processor, originalBytes, outputBytes, originalTokens, outputTokens, savedTokens, status: result.status, replacementAccepted: changed, providerVisible: true, recoveryReference, source: "mcp" });
+  }
   const compression = { changed, processor, omittedLines: changed ? measured.omittedLines : 0, omittedByReason: changed ? measured.omittedByReason : {}, originalBytes, outputBytes, estimatedOriginalTokens: originalTokens, estimatedOutputTokens: outputTokens, savedEstimatedTokens: savedTokens, recoveryRequired: changed, protectedReasons: measured ? [] : ["disabled"], ...(recoveryReference ? { recoveryReference } : {}) };
   return { route: "mcp", classification, result: { ...result, output }, compression, providerVisible: true, replacementAccepted: changed };
 }

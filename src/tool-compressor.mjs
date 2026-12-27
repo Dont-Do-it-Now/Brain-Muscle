@@ -5,6 +5,8 @@ const GIT_TRAILER = /^(?:signed-off-by|co-authored-by|reviewed-by|acked-by|teste
 const TEST_PASS = /^(?:(?:pass|passed|ok)\b|✓|✔|√|test\s+\d+(?:\s|$)|PASS\s+\S+)|^test .+ \.\.\. ok$|\sPASSED(?:\s+\[\s*\d+%\])?$/i;
 const TEST_PROGRESS = /^(?:\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏|/\\-]\s+|\s*\.{5,}\s*$|.*\(\d+\s*ms\)\s*$|^\s*Running\s+\d+\s+tests?\b)/i;
 const PACKAGE_NOISE = /^(?:added|changed|removed|downloaded|downloading|progress|fetching|audited|resolving|resolved|unpacking|collecting|using cached|requirement already satisfied|compiling|checking|up to date|looking in indexes|prepared|installed)\b/i;
+const LINT_NOISE = /^(?:checked\s+\d+\s+files?\b|linting\s+|formatting\s+|no fixes applied\b|all files use prettier code style\b)/i;
+const TYPECHECK_NOISE = /^(?:\d{1,2}:\d{2}:\d{2}\s+(?:AM|PM)\s*-\s*starting compilation|file change detected\.\s*starting incremental compilation)/i;
 
 // 목록 뒤쪽을 버리는 필터라, 모든 구간이 목록 명령일 때만 적용한다. 'ls; cat a'의 cat 출력은 목록이 아니다.
 function isDirectoryListing(command) {
@@ -18,6 +20,8 @@ const PROCESSORS = [
   { name: "git", pattern: /\bgit\s+(?:status|diff|log|show|branch|fetch|pull|push|stash)\b/i },
   { name: "test", pattern: /\b(?:npm|pnpm|yarn|cargo|dotnet)\s+(?:test|run\s+test|build)\b|\bnode\s+--test\b|(?:^|[\s;&|])(?:npx\s+|uv\s+run\s+|python3?\s+-m\s+|pnpm\s+exec\s+|yarn\s+)?(?:pytest|vitest|jest)\b/i },
   { name: "package", pattern: /\b(?:npm|pnpm|yarn|pip3?|cargo|uv)\s+(?:install|ci|add|build|update|upgrade)\b/i },
+  { name: "lint", pattern: /(?:^|[\s;&|])(?:npx\s+|pnpm\s+exec\s+|yarn\s+|uv\s+run\s+|python3?\s+-m\s+)?(?:eslint|biome|ruff|flake8|oxlint)\b/i },
+  { name: "typecheck", pattern: /(?:^|[\s;&|])(?:npx\s+|pnpm\s+exec\s+|yarn\s+|uv\s+run\s+|python3?\s+-m\s+)?(?:tsc|mypy|pyright)\b/i },
   { name: "directory", pattern: { test: isDirectoryListing } },
   // 마지막에 둬 'npm test | grep fail' 같은 명령은 앞의 처리를 유지한다.
   { name: "search", pattern: /(?:^|[\s;&|])(?:grep|rg|findstr|Select-String)\b/i },
@@ -81,6 +85,8 @@ function createFilterState() {
     testPassed: 0,
     testProgress: 0,
     packageNoise: 0,
+    lintNoise: 0,
+    typecheckNoise: 0,
     directoryEntries: 0,
     directoryOmitted: 0,
     lowRelevance: 0,
@@ -144,10 +150,32 @@ function isDirectoryOverflow(line, state, maxDirectoryEntries) {
   return false;
 }
 
+function isLintNoise(line, state) {
+  const trimmed = line.trim();
+  if (/error|warning|fatal|failed|\d+\s+problems?\b|\d+\s+errors?\b/i.test(trimmed)) return false;
+  if (LINT_NOISE.test(trimmed)) {
+    state.lintNoise += 1;
+    return true;
+  }
+  return false;
+}
+
+function isTypecheckNoise(line, state) {
+  const trimmed = line.trim();
+  if (/error\s+TS\d+|error:|warning:|note:|found\s+\d+\s+errors?\b/i.test(trimmed)) return false;
+  if (TYPECHECK_NOISE.test(trimmed)) {
+    state.typecheckNoise += 1;
+    return true;
+  }
+  return false;
+}
+
 const PROCESSOR_FILTERS = {
   git: (line, state) => isGitNoise(line, state),
   test: (line, state) => isTestNoise(line, state),
   package: (line, state) => isPackageNoise(line, state),
+  lint: (line, state) => isLintNoise(line, state),
+  typecheck: (line, state) => isTypecheckNoise(line, state),
   directory: (line, state, opts) => isDirectoryOverflow(line, state, opts.maxDirectoryEntries),
 };
 
@@ -162,6 +190,8 @@ function summaryLines(processor, state) {
     notes.push(`[BM] ${processor}: ${parts.join(", ")} lines omitted; failures and summaries preserved.`);
   }
   if (state.packageNoise > 0) notes.push(`[BM] package: ${state.packageNoise} progress/install lines omitted; warnings and errors preserved.`);
+  if (state.lintNoise > 0) notes.push(`[BM] lint: ${state.lintNoise} progress/metadata lines omitted; issues preserved.`);
+  if (state.typecheckNoise > 0) notes.push(`[BM] typecheck: ${state.typecheckNoise} incremental status lines omitted; diagnostics preserved.`);
   if (state.directoryOmitted > 0) notes.push(`[BM] directory: ${state.directoryOmitted} additional entries omitted.`);
   if (state.lowRelevance > 0) notes.push(`[BM] ${state.lowRelevance} low-relevance lines omitted; use context search for the indexed original.`);
   return notes;
@@ -206,7 +236,7 @@ function compactLines(input, processor, { intent = "", sessionFiles = [], filter
   }
 
   const notes = summaryLines(processor, state);
-  const omittedLines = state.gitNoise + Math.max(0, state.gitTrailers - 2) + state.testPassed + state.testProgress + state.packageNoise + state.directoryOmitted + state.lowRelevance + Math.max(0, state.duplicates - 2);
+  const omittedLines = state.gitNoise + Math.max(0, state.gitTrailers - 2) + state.testPassed + state.testProgress + state.packageNoise + state.lintNoise + state.typecheckNoise + state.directoryOmitted + state.lowRelevance + Math.max(0, state.duplicates - 2);
   const text = notes.length ? `${output.join("\n")}\n${notes.join("\n")}` : output.join("\n");
   return { text, omittedLines, omittedByReason: state };
 }
@@ -218,6 +248,10 @@ function boundedOutput(value, maxChars) {
   const end = value.length - Math.floor(maxChars * 0.25);
   let rescued = "";
   let start = Math.floor(maxChars * 0.4);
+  if (start > 0 && value[start - 1] !== "\n") {
+    const prevNewline = value.lastIndexOf("\n", start - 1);
+    start = prevNewline === -1 ? Math.floor(maxChars * 0.4) : prevNewline + 1;
+  }
   while (start < end && rescued.length < rescueLimit) {
     const newline = value.indexOf("\n", start);
     const lineEnd = newline === -1 ? end : Math.min(newline, end);
