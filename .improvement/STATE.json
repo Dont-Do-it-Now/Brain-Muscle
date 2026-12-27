@@ -1,7 +1,7 @@
 {
   "schema": "bm.improvement.state.v1",
   "project": "brain-muscle",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "cycle": 5,
   "status": "verified",
   "updated_at": "2026-12-27T09:35:30+09:00",
