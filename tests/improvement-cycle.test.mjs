@@ -214,13 +214,22 @@ test("writeConfig는 continuousGoal의 잘못된 주기 값과 음수를 거부�
 }));
 
 test("evaluateStopHook은 continuousGoal 활성 시 자동 재진입을 반환하고 한도·pause에서 멈춘다", () => withRoot((root) => {
-  initContinuousGoal(root, { goal: "연속 개선" });
+  initContinuousGoal(root, { goal: "연속 개선", autoEnable: false });
   assert.equal(evaluateStopHook(root), null);
 
+  initContinuousGoal(root, { goal: "연속 개선" });
   writeConfig({ continuousGoal: { enabled: true, maxCyclesPerRun: 2, circuitBreakerMaxNoProgress: 2 } }, "project", root);
   const first = evaluateStopHook(root);
   assert.equal(first?.decision, "block");
   assert.match(first.reason, /1\/2/);
+
+  // 실제 진전을 기록하면 stop_blocks가 초기화되어 작업 중간에 끊기지 않는다.
+  recordCycleOutcome(root, { madeProgress: true, notes: "진전 있음" });
+  assert.equal(readContinuousGoalStatus(root).state.stop_blocks, 0);
+
+  const afterProgress = evaluateStopHook(root);
+  assert.equal(afterProgress?.decision, "block");
+  assert.match(afterProgress.reason, /1\/2/);
 
   const second = evaluateStopHook(root);
   assert.equal(second?.decision, "block");

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { replaceFile } from "./atomic.mjs";
-import { loadConfig, projectRoot } from "./config.mjs";
+import { loadConfig, projectRoot, readScopedConfig, writeConfig } from "./config.mjs";
 
 const ALLOWED_RESEARCH = new Set(["every_cycle", "every_3_cycles", "every_5_cycles", "when_exhausted"]);
 
@@ -40,11 +40,18 @@ function createDefaultState(goal = "") {
   };
 }
 
-export function initContinuousGoal(root = projectRoot(), { goal = "" } = {}) {
+export function initContinuousGoal(root = projectRoot(), { goal = "", autoEnable = true } = {}) {
   const config = loadConfig(root);
   const dir = resolveStateDir(root, config);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = statePath(dir);
+  if (autoEnable && config.continuousGoal?.enabled !== true) {
+    try {
+      const project = readScopedConfig("project", root);
+      project.continuousGoal = { ...project.continuousGoal, enabled: true };
+      writeConfig(project, "project", root);
+    } catch {}
+  }
   if (existsSync(path)) {
     return { created: false, path, state: readJson(path) || createDefaultState(goal) };
   }
@@ -98,7 +105,7 @@ export function evaluateStopHook(root = projectRoot()) {
   const nextCycle = Number(state.cycle || 0) + 1;
   return {
     decision: "block",
-    reason: `[BM Continuous Goal] 사이클 ${nextCycle} 계속 진행 (${usedBlocks + 1}/${maxBlocks}). 사용자에게 이어서 할지 묻지 말고 .improvement/STATE.json·BACKLOG.md·NEXT.md를 확인해 다음 개선 항목을 발굴·수정·검토한 뒤 \`bm goal record --progress true|false --note "<요약>"\`으로 기록하라. 더 이상 실질적 개선이 없으면 \`--progress false\`로 기록해 circuit breaker로 안전하게 종료하라.`,
+    reason: `[BM Continuous Goal] 사이클 ${nextCycle} 즉시 실행 (${usedBlocks + 1}/${maxBlocks}). "다음 사이클 후보"만 적거나 "계속 진행할까요? / 원하시면 말씀해 주세요"라고 묻고 멈추지 마라. 지금 바로 .improvement/STATE.json·BACKLOG.md·NEXT.md의 다음 항목을 착수해 코드 수정·검토까지 수행하고 \`bm goal record --progress true|false --note "<요약>"\`으로 기록하라. 더 이상 실질적 개선이 없으면 \`--progress false\`로 기록해 circuit breaker로 안전하게 종료하라.`,
   };
 }
 
@@ -153,6 +160,8 @@ export function recordCycleOutcome(root = projectRoot(), { madeProgress = true, 
     status: tripped ? "needs_user" : nextPending.length ? "in_progress" : "ready",
     updated_at: now(),
     no_progress_streak: streak,
+    // 실제 진전이 있는 사이클을 기록하면 자동 재진입 횟수를 초기화해 작업 중간에 끊기지 않게 한다.
+    stop_blocks: madeProgress ? 0 : Number(prev.stop_blocks || 0),
     completed_cycles: completedCycles,
     completed_items: mergedCompleted,
     pending_items: nextPending,
