@@ -21,7 +21,7 @@ function help(topic) {
     compress: "  compress              stdin 내용을 축약하고 결과를 stdout으로 출력",
     recover: "  recover sha256:<hash> 저장된 원문 복구",
     context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  gain [--days 30]      줄인 도구 출력 크기(--json 지원)\n  context restore <id>  저장된 문맥 복구\n  context trigram status|rebuild\n                        선택적 trigram 색인 상태·소급 색인\n  context gc            보존 기간이 지난 기록 정리\n  context doctor        문맥 저장소 진단",
-    goal: "  goal status           지속 개선 상태(.improvement/STATE.json) 확인\n  goal init [--goal <목표>]\n                        지속 개선 상태 파일 초기화(기존 파일 보존)\n  goal record --progress true|false [--note <메모>]\n                        사이클 결과 기록 및 circuit breaker 갱신",
+    goal: "  goal status           지속 개선 상태(.improvement/STATE.json) 확인\n  goal init [--goal <목표>]\n                        지속 개선 상태 파일 초기화(기존 파일 보존)\n  goal pause|resume     Stop hook 자동 재진입 일시 중지/재개\n  goal record --progress true|false [--note <메모>]\n                        사이클 결과 기록 및 circuit breaker 갱신",
     run: "  run codex [인자...]   Codex CLI 실행\n  run claude [인자...]  Claude CLI 실행",
     tui: "  tui                   대화형 TUI 실행",
     orchestrate: "  orchestrate create --goal <목표> [--brain <cli>] [--muscle <같은 cli>]\n                        CLI를 생략하면 orchestrator.brain/muscle.provider 설정 사용\n  orchestrate list      실행 목록\n  orchestrate execute|status|retry <id>\n  orchestrate recover   중단된 실행을 NEEDS_USER로 전환",
@@ -191,16 +191,18 @@ async function main() {
     } finally { store.close(); }
   }
   if (command === "goal") {
-    const { initContinuousGoal, readContinuousGoalStatus, recordCycleOutcome } = await import("./continuous-goal.mjs");
+    const { initContinuousGoal, pauseContinuousGoal, readContinuousGoalStatus, recordCycleOutcome, resumeContinuousGoal } = await import("./continuous-goal.mjs");
     const action = args[0] || "status";
     if (action === "status") return console.log(JSON.stringify(readContinuousGoalStatus(root), null, 2));
     if (action === "init") return console.log(JSON.stringify(initContinuousGoal(root, { goal: value(args, "--goal") || "" }), null, 2));
+    if (action === "pause") return console.log(JSON.stringify(pauseContinuousGoal(root, value(args, "--note") || "paused_by_user"), null, 2));
+    if (action === "resume") return console.log(JSON.stringify(resumeContinuousGoal(root), null, 2));
     if (action === "record") {
       const progressArg = value(args, "--progress");
       if (progressArg !== "true" && progressArg !== "false") throw new Error("사용법: bm goal record --progress true|false [--note <메모>]");
       return console.log(JSON.stringify(recordCycleOutcome(root, { madeProgress: progressArg === "true", notes: value(args, "--note") || "" }), null, 2));
     }
-    throw new Error("사용법: bm goal status | init [--goal <목표>] | record --progress true|false [--note <메모>]");
+    throw new Error("사용법: bm goal status | init [--goal <목표>] | pause | resume | record --progress true|false [--note <메모>]");
   }
   if (command === "tui") return (await import("./tui.mjs")).runTui();
   if (command === "orchestrate") {

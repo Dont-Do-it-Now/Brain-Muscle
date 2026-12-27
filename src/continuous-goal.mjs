@@ -53,6 +53,55 @@ export function initContinuousGoal(root = projectRoot(), { goal = "" } = {}) {
   return { created: true, path, state };
 }
 
+export function pauseContinuousGoal(root = projectRoot(), reason = "paused_by_user") {
+  const config = loadConfig(root);
+  const dir = resolveStateDir(root, config);
+  const path = statePath(dir);
+  const prev = (existsSync(path) ? readJson(path) : null) || createDefaultState();
+  const next = { ...prev, status: "paused", updated_at: now(), notes: reason || prev.notes || "" };
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  replaceFile(path, `${JSON.stringify(next, null, 2)}\n`);
+  return { path, state: next };
+}
+
+export function resumeContinuousGoal(root = projectRoot()) {
+  const config = loadConfig(root);
+  const dir = resolveStateDir(root, config);
+  const path = statePath(dir);
+  const prev = (existsSync(path) ? readJson(path) : null) || createDefaultState();
+  const next = { ...prev, status: "in_progress", no_progress_streak: 0, stop_blocks: 0, updated_at: now() };
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  replaceFile(path, `${JSON.stringify(next, null, 2)}\n`);
+  return { path, state: next };
+}
+
+// Stop hook에서 호출된다. continuousGoal.enabled === true이고 상태가 계속 진행 가능할 때만 종료를 막고 다음 사이클을 주입한다.
+export function evaluateStopHook(root = projectRoot()) {
+  const config = loadConfig(root);
+  const cg = config.continuousGoal || {};
+  if (cg.enabled !== true) return null;
+  const dir = resolveStateDir(root, config);
+  const path = statePath(dir);
+  if (!existsSync(path)) return null;
+  const state = readJson(path);
+  if (!state || ["needs_user", "paused", "stopped", "completed"].includes(state.status)) return null;
+  const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 2));
+  if (Number(state.no_progress_streak || 0) >= maxNoProgress) return null;
+  const maxBlocks = Math.max(1, Number(cg.maxCyclesPerRun ?? 3));
+  const usedBlocks = Number(state.stop_blocks || 0);
+  if (usedBlocks >= maxBlocks) {
+    replaceFile(path, `${JSON.stringify({ ...state, status: "paused", updated_at: now(), notes: `실행당 자동 재진입 한도(${maxBlocks}) 도달 — bm goal resume으로 재개` }, null, 2)}\n`);
+    return null;
+  }
+  const nextState = { ...state, stop_blocks: usedBlocks + 1, updated_at: now() };
+  replaceFile(path, `${JSON.stringify(nextState, null, 2)}\n`);
+  const nextCycle = Number(state.cycle || 0) + 1;
+  return {
+    decision: "block",
+    reason: `[BM Continuous Goal] 사이클 ${nextCycle} 계속 진행 (${usedBlocks + 1}/${maxBlocks}). 사용자에게 이어서 할지 묻지 말고 .improvement/STATE.json·BACKLOG.md·NEXT.md를 확인해 다음 개선 항목을 발굴·수정·검토한 뒤 \`bm goal record --progress true|false --note "<요약>"\`으로 기록하라. 더 이상 실질적 개선이 없으면 \`--progress false\`로 기록해 circuit breaker로 안전하게 종료하라.`,
+  };
+}
+
 export function readContinuousGoalStatus(root = projectRoot()) {
   const config = loadConfig(root);
   const cg = config.continuousGoal || {};
@@ -61,7 +110,7 @@ export function readContinuousGoalStatus(root = projectRoot()) {
   const state = existsSync(path) ? readJson(path) : null;
   const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 2));
   const streak = Number(state?.no_progress_streak || 0);
-  const blocked = state?.status === "needs_user" || streak >= maxNoProgress;
+  const blocked = ["needs_user", "paused", "stopped"].includes(state?.status) || streak >= maxNoProgress;
   const researchCycle = ALLOWED_RESEARCH.has(cg.externalResearchCycle) ? cg.externalResearchCycle : "when_exhausted";
   const nextCycle = Number(state?.cycle || 0) + 1;
   const researchDue = researchCycle === "every_cycle"

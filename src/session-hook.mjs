@@ -23,6 +23,13 @@ export async function runSessionHook(host, event = "unknown") {
     const additionalContext = [await snapshotText(root), conciseContext(root)].filter(Boolean).join("\n\n");
     if (additionalContext) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }));
   }
+  if (event === "stop") {
+    try {
+      const { evaluateStopHook } = await import("./continuous-goal.mjs");
+      const block = evaluateStopHook(root, payload);
+      if (block) process.stdout.write(JSON.stringify(block));
+    } catch {}
+  }
   // 도구마다 열지 않은 SQLite 기록은 세션이 끝날 때 한 번에 옮긴다. 시간이 모자라면 다음에 이어서 옮긴다.
   if (event === "session_end" && pendingSpool(root).length) {
     try {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { outline } from "../src/acceleration-core.mjs";
 import { writeConfig } from "../src/config.mjs";
-import { initContinuousGoal, readContinuousGoalStatus, recordCycleOutcome } from "../src/continuous-goal.mjs";
+import { evaluateStopHook, initContinuousGoal, pauseContinuousGoal, readContinuousGoalStatus, recordCycleOutcome, resumeContinuousGoal } from "../src/continuous-goal.mjs";
 import { ContextStore } from "../src/context-store.mjs";
 import { redact } from "../src/redact.mjs";
 import { claimSpool, commitSpool, pendingSpool, releaseSpool, writeSpool } from "../src/spool.mjs";
@@ -211,4 +211,27 @@ test("writeConfig는 continuousGoal의 잘못된 주기 값과 음수를 거부�
   assert.throws(() => writeConfig({ continuousGoal: { externalResearchCycle: "invalid" } }, "project", root), /externalResearchCycle/);
   assert.throws(() => writeConfig({ continuousGoal: { maxCyclesPerRun: -1 } }, "project", root), /0 이상/);
   assert.throws(() => writeConfig({ continuousGoal: { circuitBreakerMaxNoProgress: -2 } }, "project", root), /0 이상/);
+}));
+
+test("evaluateStopHook은 continuousGoal 활성 시 자동 재진입을 반환하고 한도·pause에서 멈춘다", () => withRoot((root) => {
+  initContinuousGoal(root, { goal: "연속 개선" });
+  assert.equal(evaluateStopHook(root), null);
+
+  writeConfig({ continuousGoal: { enabled: true, maxCyclesPerRun: 2, circuitBreakerMaxNoProgress: 2 } }, "project", root);
+  const first = evaluateStopHook(root);
+  assert.equal(first?.decision, "block");
+  assert.match(first.reason, /1\/2/);
+
+  const second = evaluateStopHook(root);
+  assert.equal(second?.decision, "block");
+  assert.match(second.reason, /2\/2/);
+
+  assert.equal(evaluateStopHook(root), null);
+  assert.equal(readContinuousGoalStatus(root).state.status, "paused");
+
+  resumeContinuousGoal(root);
+  assert.equal(evaluateStopHook(root)?.decision, "block");
+
+  pauseContinuousGoal(root);
+  assert.equal(evaluateStopHook(root), null);
 }));

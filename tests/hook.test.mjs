@@ -168,7 +168,9 @@ test("PostToolUse matcher는 출력 축약 대상만 고른다", () => {
   // host가 실제로 읽는 manifest에서 출발해야 연결이 끊긴 것을 잡는다.
   const manifest = JSON.parse(readFileSync(resolve(".claude-plugin/plugin.json"), "utf8"));
   const { hooks } = JSON.parse(readFileSync(resolve(manifest.hooks), "utf8"));
-  for (const event of ["UserPromptSubmit", "Stop"]) assert.equal(hooks[event][0].hooks[0].async, true);
+  assert.equal(hooks.UserPromptSubmit[0].hooks[0].async, true);
+  // Stop은 Continuous Goal Mode의 decision:"block" 자동 재진입을 반환해야 하므로 동기 실행한다.
+  assert.notEqual(hooks.Stop[0].hooks[0].async, true);
   const matcher = new RegExp(hooks.PostToolUse[0].matcher);
   for (const name of ["Bash", "PowerShell", "Grep", "mcp__x__y"]) assert.match(name, matcher);
   for (const name of ["Read", "Edit", "NotebookEdit", "Agent"]) assert.doesNotMatch(name, matcher);
