@@ -40,7 +40,7 @@ function createDefaultState(goal = "") {
   };
 }
 
-export function initContinuousGoal(root = projectRoot(), { goal = "", autoEnable = true } = {}) {
+export function initContinuousGoal(root = projectRoot(), { goal = "", autoEnable = true, sessionId = null } = {}) {
   const config = loadConfig(root);
   const dir = resolveStateDir(root, config);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -53,9 +53,14 @@ export function initContinuousGoal(root = projectRoot(), { goal = "", autoEnable
     } catch {}
   }
   if (existsSync(path)) {
-    return { created: false, path, state: readJson(path) || createDefaultState(goal) };
+    const existing = readJson(path);
+    if (existing && sessionId && existing.session_id !== sessionId) {
+      existing.session_id = sessionId;
+      replaceFile(path, `${JSON.stringify(existing, null, 2)}\n`);
+    }
+    return { created: false, path, state: existing || createDefaultState(goal) };
   }
-  const state = createDefaultState(goal);
+  const state = { ...createDefaultState(goal), session_id: sessionId };
   replaceFile(path, `${JSON.stringify(state, null, 2)}\n`);
   return { created: true, path, state };
 }
@@ -71,19 +76,21 @@ export function pauseContinuousGoal(root = projectRoot(), reason = "paused_by_us
   return { path, state: next };
 }
 
-export function resumeContinuousGoal(root = projectRoot()) {
+// goal을 이어갈 세션을 다시 정한다. sessionId를 모르면 비워 두고, 다음에 멈추는 세션이 소유한다.
+export function resumeContinuousGoal(root = projectRoot(), { sessionId = null } = {}) {
   const config = loadConfig(root);
   const dir = resolveStateDir(root, config);
   const path = statePath(dir);
   const prev = (existsSync(path) ? readJson(path) : null) || createDefaultState();
-  const next = { ...prev, status: "in_progress", no_progress_streak: 0, stop_blocks: 0, updated_at: now() };
+  const next = { ...prev, status: "in_progress", no_progress_streak: 0, stop_blocks: 0, session_id: sessionId, updated_at: now() };
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   replaceFile(path, `${JSON.stringify(next, null, 2)}\n`);
   return { path, state: next };
 }
 
 // Stop hook에서 호출된다. continuousGoal.enabled === true이고 상태가 계속 진행 가능할 때만 종료를 막고 다음 사이클을 주입한다.
-export function evaluateStopHook(root = projectRoot()) {
+// goal을 시작한 세션만 막는다. 같은 프로젝트의 다른 세션은 상태도 바꾸지 않고 그대로 종료한다.
+export function evaluateStopHook(root = projectRoot(), payload = {}) {
   const config = loadConfig(root);
   const cg = config.continuousGoal || {};
   if (cg.enabled !== true) return null;
@@ -92,6 +99,8 @@ export function evaluateStopHook(root = projectRoot()) {
   if (!existsSync(path)) return null;
   const state = readJson(path);
   if (!state || ["needs_user", "paused", "stopped", "completed"].includes(state.status)) return null;
+  const sessionId = payload.session_id || payload.sessionId || null;
+  if (state.session_id && state.session_id !== sessionId) return null;
   const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 2));
   if (Number(state.no_progress_streak || 0) >= maxNoProgress) return null;
   const maxBlocks = Math.max(1, Number(cg.maxCyclesPerRun ?? 3));
@@ -100,7 +109,7 @@ export function evaluateStopHook(root = projectRoot()) {
     replaceFile(path, `${JSON.stringify({ ...state, status: "paused", updated_at: now(), notes: `실행당 자동 재진입 한도(${maxBlocks}) 도달 — bm goal resume으로 재개` }, null, 2)}\n`);
     return null;
   }
-  const nextState = { ...state, stop_blocks: usedBlocks + 1, updated_at: now() };
+  const nextState = { ...state, session_id: sessionId, stop_blocks: usedBlocks + 1, updated_at: now() };
   replaceFile(path, `${JSON.stringify(nextState, null, 2)}\n`);
   const nextCycle = Number(state.cycle || 0) + 1;
   return {

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
 import { outline } from "../src/acceleration-core.mjs";
 import { writeConfig } from "../src/config.mjs";
 import { evaluateStopHook, initContinuousGoal, pauseContinuousGoal, readContinuousGoalStatus, recordCycleOutcome, resumeContinuousGoal } from "../src/continuous-goal.mjs";
@@ -243,4 +244,38 @@ test("evaluateStopHook은 continuousGoal 활성 시 자동 재진입을 반환�
 
   pauseContinuousGoal(root);
   assert.equal(evaluateStopHook(root), null);
+}));
+
+test("evaluateStopHook은 goal을 시작한 세션만 막고 다른 세션은 상태도 바꾸지 않는다", () => withRoot((root) => {
+  const { path } = initContinuousGoal(root, { goal: "세션 구분", sessionId: "a" });
+  const before = readFileSync(path, "utf8");
+  assert.equal(evaluateStopHook(root, { session_id: "b" }), null);
+  assert.equal(readFileSync(path, "utf8"), before);
+  assert.equal(evaluateStopHook(root, { session_id: "a" })?.decision, "block");
+
+  // 새 세션에서 다시 시작하면 소유권이 옮겨 간다.
+  resumeContinuousGoal(root, { sessionId: "b" });
+  assert.equal(evaluateStopHook(root, { session_id: "a" }), null);
+  assert.equal(evaluateStopHook(root, { session_id: "b" })?.decision, "block");
+  initContinuousGoal(root, { sessionId: "c" });
+  assert.equal(evaluateStopHook(root, { session_id: "c" })?.decision, "block");
+
+  // 세션을 모르면 처음 멈춘 세션이 소유한다.
+  resumeContinuousGoal(root);
+  assert.equal(evaluateStopHook(root, { session_id: "d" })?.decision, "block");
+  assert.equal(evaluateStopHook(root, { session_id: "a" }), null);
+}));
+
+test("AGY Stop hook은 goal 대화의 정상 종료에서만 continue를 반환한다", () => withRoot((root) => {
+  initContinuousGoal(root, { sessionId: "conv" });
+  const { BM_INTERNAL_RUN_ID, BM_PROJECT_DIR, ...env } = process.env;
+  const stop = (extra = {}) => JSON.parse(spawnSync(process.execPath, [resolve("scripts/agy-session-hook.mjs"), "stop"], {
+    input: JSON.stringify({ cwd: root, conversationId: "conv", terminationReason: "NO_TOOL_CALL", fullyIdle: true, ...extra }), encoding: "utf8", env,
+  }).stdout);
+  assert.deepEqual(stop({ conversationId: "other" }), {});
+  assert.deepEqual(stop({ terminationReason: "USER_CANCELED" }), {});
+  assert.deepEqual(stop({ fullyIdle: false }), {});
+  assert.equal(stop({ executionNum: 0 }).decision, "continue");
+  // 한 턴의 재진입 한도 직전에는 백그라운드 대기로 새 턴을 연다.
+  assert.match(stop({ executionNum: 8 }).reason, /bm goal wait/);
 }));

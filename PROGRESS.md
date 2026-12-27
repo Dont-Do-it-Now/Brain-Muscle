@@ -275,3 +275,9 @@
 - `IMP-018`: `ContextStore.backfillTrigram()` 및 `bm context trigram status|rebuild` CLI 추가(기존 청크 소급 색인, 중복 재실행 안전).
 - `IMP-019`: [improvement-cycle.test.mjs](tests/improvement-cycle.test.mjs)에 5사이클 회귀 테스트 3종 추가.
 - 검증 상태: 2026-12-27 사용자 요청으로 1회 실행 완료 — `npm run build` 통과, `npm test` **103/103 통과** (`fail 0`, `7957.6ms`). 정책·외부 환경 제약 항목(`ctx_resume`, 임의 언어 샌드박스, macOS 실실행, 실제 quota 소진 검증)은 `.improvement/BLOCKERS.md`에 보류 유지.
+
+### goal Stop hook 세션 구분 (2026-12-27)
+- `STATE.json`의 `session_id`와 일치하는 세션만 자동 재진입한다. `bm goal init|resume`이 CLI별 세션 환경변수(`CODEX_SESSION_ID`, `ANTIGRAVITY_ROOT_CONVERSATION_ID`, `CLAUDE_CODE_SESSION_ID`)로 지정하며, `/bm:goal`은 시작할 때 항상 `resume`을 실행한다.
+- AGY `Stop` hook 추가(`hooks.json`, `scripts/agy-session-hook.mjs stop`): `NO_TOOL_CALL` 정상 종료에서만 `decision: "continue"`로 재진입한다.
+- `maxCyclesPerRun`은 진전 기록 없는 연속 재진입 한도로 문서화(동작 유지).
+- 검증 상태: 회귀 테스트 2종 추가, goal 관련 4종 통과(전체 `npm run build`·`npm test` 미실행). 실제 CLI 시험: Claude 11사이클 연속, AGY 20사이클 연속(한 턴 10회 한도는 `bm goal wait` 백그라운드 완료 알림으로 새 턴을 열어 해결), Codex는 재설치 후 `/hooks` 승인을 거쳐 11사이클 연속.

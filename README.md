@@ -242,7 +242,7 @@ After `continuousGoal.circuitBreakerMaxNoProgress` (default `2`) consecutive cyc
 
 - `continuousGoal.enabled` (default `false`)
 - `continuousGoal.stateDir` (default `".improvement"`)
-- `continuousGoal.maxCyclesPerRun` (default `3`)
+- `continuousGoal.maxCyclesPerRun` (default `3`): max consecutive automatic re-entries without recorded progress; `--progress true` resets it, so it is not a cap on total cycles
 - `continuousGoal.externalResearchCycle` (`"every_cycle"` | `"every_3_cycles"` | `"every_5_cycles"` | `"when_exhausted"`, default `"when_exhausted"`)
 - `continuousGoal.circuitBreakerMaxNoProgress` (default `2`)
 

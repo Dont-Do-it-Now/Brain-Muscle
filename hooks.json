@@ -10,5 +10,8 @@
         "timeout": 5
       }
     ]
+  },
+  "brain-muscle-goal": {
+    "Stop": [{ "type": "command", "command": "node ./scripts/agy-session-hook.mjs stop", "timeout": 10 }]
   }
 }

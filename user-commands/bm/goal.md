@@ -7,7 +7,7 @@ description: "Brain & Muscle: 지속 개선 목표(Continuous Goal Mode)"
 `$ARGUMENTS`가 비어 있으면 `bm goal status`로 `.improvement/STATE.json`의 현재 사이클, `circuitBreaker`, 외부 조사 주기를 확인한다.
 
 실행 규칙 (반드시 준수):
-1. 시작 시 `bm goal status`를 확인하고, 초기화되지 않았으면 `bm goal init --goal "<목표>"`를 실행한다(기존 파일 보존). **자동 연속 실행(Stop hook)**을 켜기 위해 `bm config set continuousGoal.enabled true`를 적용한다(`bm goal pause`로 언제든 즉시 중단, `bm goal resume`으로 재개).
+1. 시작 시 `bm goal status`를 확인하고, 초기화되지 않았으면 `bm goal init --goal "<목표>"`를 실행한다(기존 파일 보존). **자동 연속 실행(Stop hook)**을 켜기 위해 `bm config set continuousGoal.enabled true`를 적용하고, 이미 초기화된 상태여도 **항상 `bm goal resume`을 실행**해 현재 세션을 goal 세션으로 지정한다(다른 세션은 막지 않음, `bm goal pause`로 언제든 중단).
 2. **되묻기 및 단발성 종료 절대 금지**: 한 사이클의 수정·테스트 통과·중간 보고를 전체 완료로 판단하지 말고, **"다음 사이클 후보"만 나열한 뒤 "계속 진행할까요?" / "원하시면 말씀해 주세요"라고 묻고 턴을 종료하지 않는다.**
 3. `shouldContinue === true`이고 `circuitBreakerTripped === false`인 동안, 아래 사이클을 턴을 끊지 않고 **즉시 연속 실행**한다:
    - 전체 재분석 → 실제 문제/개선 후보 발굴 → 우선순위 결정 → 코드 수정 → 검증 → 독립 재검토 → (외부 조사 주기 도래 또는 후보 소진 시) 외부 사례·GitHub 조사 → 신규 항목 발굴 → `bm goal record --progress true|false --note "<요약>"` → **응답을 끝내지 말고 곧바로 다음 사이클 실행**.
