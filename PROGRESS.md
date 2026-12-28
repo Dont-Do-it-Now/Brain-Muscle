@@ -281,3 +281,9 @@
 - AGY `Stop` hook 추가(`hooks.json`, `scripts/agy-session-hook.mjs stop`): `NO_TOOL_CALL` 정상 종료에서만 `decision: "continue"`로 재진입한다.
 - `maxCyclesPerRun`은 진전 기록 없는 연속 재진입 한도로 문서화(동작 유지).
 - 검증 상태: 회귀 테스트 2종 추가, goal 관련 4종 통과(전체 `npm run build`·`npm test` 미실행). 실제 CLI 시험: Claude 11사이클 연속, AGY 20사이클 연속(한 턴 10회 한도는 `bm goal wait` 백그라운드 완료 알림으로 새 턴을 열어 해결), Codex는 재설치 후 `/hooks` 승인을 거쳐 11사이클 연속.
+
+### AGY goal이 한 번 만에 끝나는 문제 (2026-12-28)
+- 원인: 응답 없이 멈춘 비daemon 명령(`Invoke-WebRequest`)이 남아 `fullyIdle`이 계속 `false`였고, Stop hook이 이때 재진입을 포기했다. `IsDaemon: true`로 켠 서버는 `fullyIdle`에 영향을 주지 않는다.
+- 수정: `fullyIdle: false`여도 재진입한다. `bm goal wait`가 새 턴을 열려고 대기하는 동안(`STATE.json`의 `wait_until`)에만 턴을 끝낸다.
+- 환경: `better-sqlite3`가 Node 22용(ABI 127)이라 Node 24에서 로드되지 않아 `npm rebuild better-sqlite3`로 복구했다. Node 주 버전을 바꾸면 다시 필요하다.
+- 검증: `npm run build` 통과, `npm test` 106/106 통과. 실제 AGY 1.6.4 비대화형 시험에서 비daemon 서버를 켠 채(`fullyIdle: false`) 12사이클 연속, 턴 넘김 1회 포함. 대화형 화면은 미확인.
