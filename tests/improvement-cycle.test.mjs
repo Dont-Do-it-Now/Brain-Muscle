@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { outline } from "../src/acceleration-core.mjs";
 import { writeConfig } from "../src/config.mjs";
-import { evaluateStopHook, initContinuousGoal, pauseContinuousGoal, readContinuousGoalStatus, recordCycleOutcome, resumeContinuousGoal } from "../src/continuous-goal.mjs";
+import { evaluateStopHook, initContinuousGoal, markGoalWaiting, pauseContinuousGoal, readContinuousGoalStatus, recordCycleOutcome, resumeContinuousGoal } from "../src/continuous-goal.mjs";
 import { ContextStore } from "../src/context-store.mjs";
 import { redact } from "../src/redact.mjs";
 import { claimSpool, commitSpool, pendingSpool, releaseSpool, writeSpool } from "../src/spool.mjs";
@@ -274,7 +274,11 @@ test("AGY Stop hook은 goal 대화의 정상 종료에서만 continue를 반환�
   }).stdout);
   assert.deepEqual(stop({ conversationId: "other" }), {});
   assert.deepEqual(stop({ terminationReason: "USER_CANCELED" }), {});
+  // 끝나지 않는 백그라운드 작업이 있어도 이어가고, bm goal wait 대기 중에만 턴을 끝낸다.
+  assert.match(stop({ fullyIdle: false }).reason, /백그라운드 작업이 아직 실행 중/);
+  markGoalWaiting(root, 60_000);
   assert.deepEqual(stop({ fullyIdle: false }), {});
+  markGoalWaiting(root, -1);
   assert.equal(stop({ executionNum: 0 }).decision, "continue");
   // 한 턴의 재진입 한도 직전에는 백그라운드 대기로 새 턴을 연다.
   assert.match(stop({ executionNum: 8 }).reason, /bm goal wait/);

@@ -191,7 +191,7 @@ async function main() {
     } finally { store.close(); }
   }
   if (command === "goal") {
-    const { initContinuousGoal, pauseContinuousGoal, readContinuousGoalStatus, recordCycleOutcome, resumeContinuousGoal } = await import("./continuous-goal.mjs");
+    const { initContinuousGoal, markGoalWaiting, pauseContinuousGoal, readContinuousGoalStatus, recordCycleOutcome, resumeContinuousGoal } = await import("./continuous-goal.mjs");
     const action = args[0] || "status";
     // CLI끼리 중첩 실행되면 바깥 Claude의 값도 상속되므로 Codex·AGY 값을 먼저 본다.
     const { CODEX_SESSION_ID, CODEX_THREAD_ID, ANTIGRAVITY_ROOT_CONVERSATION_ID, ANTIGRAVITY_CONVERSATION_ID, CLAUDE_CODE_SESSION_ID } = process.env;
@@ -202,6 +202,7 @@ async function main() {
     if (action === "resume") return console.log(JSON.stringify(resumeContinuousGoal(root, { sessionId }), null, 2));
     // AGY가 백그라운드로 실행한다. 턴이 끝난 뒤에 완료되어야 새 턴이 열리므로 잠시 기다린다.
     if (action === "wait") {
+      markGoalWaiting(root, 15_000);
       await new Promise((done) => setTimeout(done, 15_000));
       return console.log(readContinuousGoalStatus(root).shouldContinue
         ? "[BM Continuous Goal] 새 턴이 열렸다. 묻지 말고 .improvement/STATE.json·BACKLOG.md·NEXT.md의 다음 사이클을 지금 바로 실행하고 `bm goal record --progress true|false --note \"<요약>\"`으로 기록하라."

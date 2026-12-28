@@ -88,6 +88,18 @@ export function resumeContinuousGoal(root = projectRoot(), { sessionId = null } 
   return { path, state: next };
 }
 
+// bm goal wait가 실행 중임을 AGY Stop hook에 알린다. 시각이 지나면 저절로 풀리므로 wait가 강제 종료되어도 goal이 막히지 않는다.
+export function markGoalWaiting(root = projectRoot(), ms = 0) {
+  const dir = resolveStateDir(root, loadConfig(root));
+  const path = statePath(dir);
+  const state = readJson(path);
+  if (state) replaceFile(path, `${JSON.stringify({ ...state, wait_until: Date.now() + ms }, null, 2)}\n`);
+}
+
+export function isGoalWaiting(root = projectRoot()) {
+  return Number(readJson(statePath(resolveStateDir(root, loadConfig(root))))?.wait_until || 0) > Date.now();
+}
+
 // Stop hook에서 호출된다. continuousGoal.enabled === true이고 상태가 계속 진행 가능할 때만 종료를 막고 다음 사이클을 주입한다.
 // goal을 시작한 세션만 막는다. 같은 프로젝트의 다른 세션은 상태도 바꾸지 않고 그대로 종료한다.
 export function evaluateStopHook(root = projectRoot(), payload = {}) {
