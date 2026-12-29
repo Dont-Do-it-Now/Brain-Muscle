@@ -5,15 +5,17 @@ import { redact } from "./redact.mjs";
 import { ContextStore } from "./context-store.mjs";
 import { classifyProviderError, createAdapter } from "./adapters.mjs";
 import { detectProviders } from "./providers.mjs";
+import { runCommand } from "./acceleration-process.mjs";
+import { diffWorkspace, dropSnapshot, snapshotWorkspace } from "./workspace-diff.mjs";
 import { decideFallback, retryPlan } from "./quota.mjs";
 
 export const RUN_STATES = ["QUEUED", "PLANNING", "PLAN_READY", "EXECUTING", "VERIFYING", "REVIEWING", "COMPLETED", "WAITING_QUOTA", "RETRY_WAIT", "NEEDS_USER", "FAILED", "CANCELLED"];
 const transitions = {
-  QUEUED: ["PLANNING", "CANCELLED"],
+  QUEUED: ["PLANNING", "EXECUTING", "CANCELLED"],
   PLANNING: ["PLAN_READY", "NEEDS_USER", "FAILED", "CANCELLED", "WAITING_QUOTA"],
   PLAN_READY: ["EXECUTING", "NEEDS_USER", "CANCELLED"],
   EXECUTING: ["VERIFYING", "WAITING_QUOTA", "RETRY_WAIT", "NEEDS_USER", "FAILED", "CANCELLED"],
-  VERIFYING: ["REVIEWING", "COMPLETED", "RETRY_WAIT", "NEEDS_USER", "FAILED", "CANCELLED"],
+  VERIFYING: ["REVIEWING", "COMPLETED", "EXECUTING", "RETRY_WAIT", "NEEDS_USER", "FAILED", "CANCELLED"],
   REVIEWING: ["COMPLETED", "EXECUTING", "WAITING_QUOTA", "NEEDS_USER", "FAILED", "CANCELLED"],
   WAITING_QUOTA: ["RETRY_WAIT", "CANCELLED", "NEEDS_USER"],
   RETRY_WAIT: ["PLANNING", "EXECUTING", "REVIEWING", "CANCELLED", "FAILED"],
@@ -23,23 +25,14 @@ const transitions = {
   CANCELLED: [],
 };
 
-export function validatePlan(plan) {
-  if (!plan || typeof plan !== "object") throw new Error("계획은 JSON 객체여야 합니다.");
-  for (const field of ["goal", "constraints", "files", "steps", "acceptance", "tests", "forbidden"]) {
-    if (!(field in plan)) throw new Error(`계획 필드가 없습니다: ${field}`);
-  }
-  if (typeof plan.goal !== "string" || !plan.goal.trim()) throw new Error("계획 목표가 필요합니다.");
-  for (const field of ["constraints", "files", "steps", "acceptance", "tests", "forbidden"]) if (!Array.isArray(plan[field])) throw new Error(`계획 필드는 배열이어야 합니다: ${field}`);
-  return plan;
-}
-
 function name(id) { return `orchestration-${id}`; }
 function now() { return new Date().toISOString(); }
 
-export function createOrchestration({ goal, brain, muscle, review = {}, fallback }, root = projectRoot()) {
+export function createOrchestration({ goal, brain, muscle, review = {}, fallback, check = null }, root = projectRoot()) {
+  if (check && (typeof check.command !== "string" || !check.command.trim() || (check.args !== undefined && (!Array.isArray(check.args) || check.args.some((arg) => typeof arg !== "string"))))) throw new Error("check에는 command 문자열과 args 문자열 배열이 필요합니다.");
   const config = loadConfig(root);
   const id = randomUUID();
-  const run = { schema: "bm.orchestration.v1", id, goal: String(goal || "").trim(), brain, muscle, fallback: fallback || config.orchestrator.fallback, review: { enabled: review.enabled ?? config.orchestrator.review.enabled, maxReworks: review.maxReworks ?? config.orchestrator.review.maxReworks }, status: "QUEUED", attempt: 0, lease: null, history: [{ from: null, to: "QUEUED", at: now() }], created_at: now(), updated_at: now() };
+  const run = { schema: "bm.orchestration.v1", id, check, goal: String(goal || "").trim(), brain, muscle, fallback: fallback || config.orchestrator.fallback, review: { enabled: review.enabled ?? config.orchestrator.review.enabled, maxReworks: review.maxReworks ?? config.orchestrator.review.maxReworks }, status: "QUEUED", attempt: 0, lease: null, history: [{ from: null, to: "QUEUED", at: now() }], created_at: now(), updated_at: now() };
   if (!run.goal || !brain?.provider || !muscle?.provider) throw new Error("goal, brain.provider, muscle.provider가 필요합니다.");
   writeState(name(id), run, root);
   const store = new ContextStore(root);
@@ -122,16 +115,16 @@ function lineText(line) {
   } catch {}
   return line;
 }
-// 답변만 모은다: stderr 로그는 버리고, claude stream-json은 최종 result 줄을 쓴다.
-function outputText(events) {
+// 답변만 모은다: stderr 로그는 버리고, claude·agy stream-json은 최종 result 줄을 쓴다.
+export function outputText(events) {
   const lines = events.filter((event) => event.type === "output" && event.stream !== "stderr").flatMap((event) => event.data.split(/\r?\n/).filter(Boolean));
   for (const line of lines) {
-    try { const value = JSON.parse(line); if (value?.type === "result" && typeof value.result === "string") return value.result; } catch {}
+    try { const value = JSON.parse(line); if (value?.type === "result" && typeof value.result === "string") return value.result; if (value?.event === "result" && typeof value.result?.response === "string") return value.result.response; } catch {}
   }
   return lines.map(lineText).join("\n");
 }
-function safeOutput(value) { return redact(value).slice(-20000); }
-async function collectEvents(adapter, request, root, signal) {
+export function safeOutput(value) { return redact(value).slice(-20000); }
+export async function collectEvents(adapter, request, root, signal) {
   const events = [];
   for await (const event of adapter.run(request, signal)) events.push(event);
   const usage = events.filter((event) => event.type === "usage" && event.usage);
@@ -145,8 +138,8 @@ async function collectEvents(adapter, request, root, signal) {
   }
   return events;
 }
-function failureTail(events) { return safeOutput(events.filter((event) => event.type === "output").map((event) => event.data).join("")).slice(-800); }
-function quotaFailure(events) {
+export function failureTail(events) { return safeOutput(events.filter((event) => event.type === "output").map((event) => event.data).join("")).slice(-800); }
+export function quotaFailure(events) {
   const failed = events.at(-1);
   const kind = failed?.type === "failed" && failed.errorKind ? failed.errorKind : classifyProviderError(outputText(events));
   // stream이 알려준 reset 시각을 쓴다. 소진 상태를 알린 이벤트를 우선한다.
@@ -212,12 +205,7 @@ function finishRetry(run, status, root) {
   const store = new ContextStore(root);
   try { store.setRetryStatus(run.retry.jobId, status); } finally { store.close(); }
 }
-function parsePlan(text) {
-  const match = text.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("Planner가 JSON 계획을 반환하지 않았습니다.");
-  return validatePlan(JSON.parse(match[0]));
-}
-
+function checkName(check) { return [check.command, ...(check.args || [])].join(" "); }
 export async function executeOrchestration(id, options = {}) {
   const { root = projectRoot(), signal = null } = options;
   while (true) {
@@ -241,7 +229,7 @@ async function runOnce(id, { root = projectRoot(), adapters = {}, signal = null,
   const timer = timeoutMs > 0 ? setTimeout(abort, timeoutMs) : null;
   const cancelled = (events) => events.at(-1)?.type === "cancelled" || controller.signal.aborted;
   const renewLease = () => acquireLease(id, process.pid, Math.max(timeoutMs, 30 * 60 * 1000) + 5 * 60 * 1000, root);
-  // 일시 오류는 파일을 고치지 않는 단계(계획·검토)만 다시 시도한다.
+  // 일시 오류는 파일을 고치지 않는 단계(검토)만 다시 시도한다.
   const collect = async (adapter, request) => {
     const { retry = {}, resume = {} } = loadConfig(root);
     for (let attempt = 0; ; attempt += 1) {
@@ -256,32 +244,14 @@ async function runOnce(id, { root = projectRoot(), adapters = {}, signal = null,
   renewLease();
   try {
     // quota로 멈췄던 실행은 이미 끝난 단계를 다시 하지 않는다.
-    const resumePhase = run.status === "RETRY_WAIT" && run.plan ? run.quota?.phase : null;
-    let phase = ["execute", "review"].includes(resumePhase) ? resumePhase : "plan";
-    let plan = run.plan;
-    if (phase === "execute") run = transitionOrchestration(id, "EXECUTING", {}, root);
-    else if (phase === "review") run = transitionOrchestration(id, "REVIEWING", {}, root);
-    else {
-      if (["QUEUED", "RETRY_WAIT"].includes(run.status)) run = transitionOrchestration(id, "PLANNING", {}, root);
-      else if (run.status !== "PLANNING") throw new Error(`실행을 시작할 수 없는 상태입니다: ${run.status}`);
-      const planPrompt = `${run.goal}\n반드시 JSON 객체만 반환하세요. constraints와 forbidden에는 구현 단계에 적용할 것만 적으세요. 필수 필드: goal, constraints, files, steps, acceptance, tests, forbidden. 읽기 전용으로 분석하고 파일을 수정하지 마세요.`;
-      const planningEvents = await collect(brain, { provider: run.brain.provider, model: run.brain.model, effort: run.brain.effort, cwd: root, runId: id, prompt: planPrompt, permissionPolicy: "read-only" });
-      if (cancelled(planningEvents)) return transitionOrchestration(id, "CANCELLED", { reason: timeoutMs > 0 && controller.signal.aborted ? "timeout_or_abort" : "cancelled" }, root);
-      if (planningEvents.at(-1)?.type !== "completed") {
-        const quotaInfo = quotaFailure(planningEvents);
-        if (quotaInfo) return markQuotaWaiting(id, run.brain.provider, "brain", quotaInfo, root, "plan");
-        const planningError = planningEvents.at(-1)?.errorKind;
-        if (["auth_required", "permission_denied"].includes(planningError)) return userRequired(id, run.brain.provider, planningError, root);
-        throw new Error(`Planner 실행이 완료되지 않았습니다.\n${failureTail(planningEvents)}`);
-      }
-      plan = parsePlan(outputText(planningEvents));
-      run = transitionOrchestration(id, "PLAN_READY", { plan }, root);
-      run = transitionOrchestration(id, "EXECUTING", {}, root);
-    }
-    const instruction = `목표: ${run.goal}\n다음 계획대로 이 workspace의 파일을 직접 수정해 구현하세요. 없는 파일은 새로 만드세요. .bm/과 .omc/는 도구 내부 기록이므로 건드리지 마세요. 끝나면 바꾼 파일과 내용을 짧게 보고하세요.\n${JSON.stringify(plan)}`;
-    const rework = (round, output) => `${instruction}\n\nReviewer 지적(${round}):\n${output}\n지적을 반영하고 다시 실행하세요.`;
+    if (!["QUEUED", "RETRY_WAIT"].includes(run.status)) throw new Error(`실행을 시작할 수 없는 상태입니다: ${run.status}`);
+    let phase = run.status === "RETRY_WAIT" && run.quota?.phase === "review" ? "review" : "execute";
+    const base = run.base || (run.review.enabled ? snapshotWorkspace(root) : null);
+    run = transitionOrchestration(id, phase === "review" ? "REVIEWING" : "EXECUTING", { base }, root);
+    const instruction = `${run.goal}\n\n이 workspace의 파일을 직접 수정해 구현하세요. 없는 파일은 새로 만드세요. .bm/과 .omc/는 도구 내부 기록이므로 건드리지 마세요. ${run.check ? `끝나면 ${checkName(run.check)} 검사가 통과해야 합니다. ` : ""}요구사항이 모순되거나 스스로 풀 수 없으면 답을 BLOCKED: 로 시작하고 이유를 적으세요. 아니면 바꾼 내용을 짧게 보고하세요.`;
+    const rework = (output) => `${instruction}\n\n이미 구현한 결과를 검토자가 확인했습니다. 아래 지적을 확인해 고치세요.\n${output}`;
     let reviewRound = Number(run.reviewRound || 0);
-    let executionPrompt = reviewRound ? rework(reviewRound, run.reviewOutput || "") : instruction;
+    let executionPrompt = reviewRound ? rework(run.reviewOutput || "") : instruction;
     while (true) {
       if (phase !== "review") {
         const executionEvents = await collect(muscle, { provider: run.muscle.provider, model: run.muscle.model, effort: run.muscle.effort, cwd: root, runId: id, prompt: executionPrompt, permissionPolicy: "workspace-write" });
@@ -294,15 +264,30 @@ async function runOnce(id, { root = projectRoot(), adapters = {}, signal = null,
           throw new Error(`Executor 실행이 완료되지 않았습니다.\n${failureTail(executionEvents)}`);
         }
         run = transitionOrchestration(id, "VERIFYING", { executorOutput: safeOutput(outputText(executionEvents)) }, root);
+        let problem = /^[\s*#_`"]*BLOCKED\b/i.test(run.executorOutput) ? "구현 모델이 막혔다고 보고했습니다." : null;
+        if (run.check && !problem) {
+          const checked = await runCommand(run.check, { cwd: root, timeoutSec: 600, signal: controller.signal });
+          if (controller.signal.aborted) return transitionOrchestration(id, "CANCELLED", { reason: "timeout_or_abort" }, root);
+          if (checked.status !== "passed") problem = `검사 ${checked.status}(${checkName(run.check)}):\n${checked.output.slice(-6000)}`;
+        }
+        // 더 고칠 수 없으면 결과가 뻔한 검토를 부르지 않는다.
+        if (problem && (!run.review.enabled || reviewRound >= Number(run.review.maxReworks || 0))) {
+          const needsUser = transitionOrchestration(id, "NEEDS_USER", { problem, reviewRound }, root);
+          finishRetry(needsUser, "BLOCKED", root);
+          return needsUser;
+        }
         if (!run.review.enabled) {
           const completed = transitionOrchestration(id, "COMPLETED", {}, root);
           finishRetry(completed, "COMPLETED", root);
           return completed;
         }
-        run = transitionOrchestration(id, "REVIEWING", {}, root);
+        run = transitionOrchestration(id, "REVIEWING", { problem }, root);
       }
       phase = "execute";
-      const reviewEvents = await collect(brain, { provider: run.brain.provider, model: run.brain.model, effort: run.brain.effort, cwd: root, runId: id, prompt: `다음 작업 결과를 계획의 목표·완료 기준·금지 사항에 비추어 workspace를 읽어 검토하고 PASS 또는 FAIL로 시작해 주세요. .bm/과 .omc/는 도구 내부 기록이므로 변경 사항으로 보지 마세요.\n원래 목표: ${run.goal}\n계획: ${JSON.stringify({ goal: plan.goal, acceptance: plan.acceptance, forbidden: plan.forbidden })}\n실행 결과:\n${run.executorOutput || ""}`, permissionPolicy: "read-only" });
+      // brain이 저장소를 뒤지지 않도록 필요한 자료를 정리해 넘긴다.
+      const changes = diffWorkspace(root, base, 120000);
+      const reviewPrompt = `다른 모델이 아래 목표를 구현했습니다. 요구사항을 어긴 곳을 찾아 검토하고 첫 단어를 PASS 또는 FAIL로 시작하세요. 문제가 없으면 PASS 한 줄로 끝내고, FAIL이면 고칠 파일과 방법을 짧고 구체적으로 적으세요. 파일은 수정하지 마세요. 검사를 약하게 만들거나 지우는 방법은 제안하지 마세요. .bm/과 .omc/는 변경 사항으로 보지 마세요.\n${changes === null ? "바뀐 파일은 workspace에서 직접 읽으세요." : "필요한 자료를 정리했습니다. 이것으로 판단하고, 꼭 필요할 때만 파일을 읽으세요."}\n\n목표:\n${run.goal}\n\n구현 모델의 보고:\n${(run.executorOutput || "").slice(-3000)}\n\n검사: ${run.problem || (run.check ? `통과 (${checkName(run.check)})` : "실행하지 않음")}${changes === null ? "" : `\n\n변경분:\n${changes}`}`;
+      const reviewEvents = await collect(brain, { provider: run.brain.provider, model: run.brain.model, effort: run.brain.effort, cwd: root, runId: id, prompt: reviewPrompt, tools: "Read,Grep,Glob", permissionPolicy: "read-only" });
       if (cancelled(reviewEvents)) return transitionOrchestration(id, "CANCELLED", { reason: timeoutMs > 0 && controller.signal.aborted ? "timeout_or_abort" : "cancelled" }, root);
       if (reviewEvents.at(-1)?.type !== "completed") {
         const quotaInfo = quotaFailure(reviewEvents);
@@ -312,7 +297,7 @@ async function runOnce(id, { root = projectRoot(), adapters = {}, signal = null,
         throw new Error(`Reviewer 실행이 완료되지 않았습니다.\n${failureTail(reviewEvents)}`);
       }
       const reviewOutput = safeOutput(outputText(reviewEvents));
-      if (/^[\s*#_`"]*PASS\b/i.test(reviewOutput)) {
+      if (!run.problem && /^[\s*#_`"]*PASS\b/i.test(reviewOutput)) {
         const completed = transitionOrchestration(id, "COMPLETED", { reviewOutput, reviewRound: reviewRound + 1 }, root);
         finishRetry(completed, "COMPLETED", root);
         return completed;
@@ -324,7 +309,7 @@ async function runOnce(id, { root = projectRoot(), adapters = {}, signal = null,
         return needsUser;
       }
       run = transitionOrchestration(id, "EXECUTING", { reviewOutput, reviewRound }, root);
-      executionPrompt = rework(reviewRound, reviewOutput);
+      executionPrompt = rework(reviewOutput);
     }
   } catch (error) {
     const current = getOrchestration(id, root);
@@ -337,5 +322,7 @@ async function runOnce(id, { root = projectRoot(), adapters = {}, signal = null,
     if (timer) clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
     releaseLease(id, process.pid, root);
+    const last = getOrchestration(id, root);
+    if (last && !["WAITING_QUOTA", "RETRY_WAIT"].includes(last.status)) dropSnapshot(last.base);
   }
 }

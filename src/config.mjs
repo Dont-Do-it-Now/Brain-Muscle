@@ -15,7 +15,7 @@ export const DEFAULT_CONFIG = {
     hosts: {
       claude: { brain: { model: "opus" }, muscle: { model: "sonnet" } },
       codex: { brain: { model: "gpt-6.2-sol", effort: "high" }, muscle: { model: "gpt-6-luna", effort: "medium" } },
-      agy: { brain: { model: "gemini-4-neon-high" }, muscle: { model: "gemini-helium-medium" } },
+      agy: { brain: { model: "gemini-4-neon-low" }, muscle: { model: "gemini-4-hydrogen-medium" } },
     },
     fallback: { enabled: false, brain: [], muscle: [] },
   },

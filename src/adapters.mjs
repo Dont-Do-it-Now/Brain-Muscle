@@ -82,10 +82,10 @@ function describe(id, versionText, help) {
 }
 
 export function buildRunArgs(request) {
-  const { provider, prompt = "", model, effort, cwd, sessionRef, permissionPolicy = "read-only" } = request;
+  const { provider, prompt = "", model, effort, cwd, sessionRef, permissionPolicy = "read-only", tools } = request;
   if (!PROVIDERS[provider]) throw new Error(`지원하지 않는 provider: ${provider}`);
   if (provider === "agy") {
-    const args = ["-p", prompt, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
+    const args = [...(prompt ? ["-p", prompt] : ["--input-format", "stream-json", "--output-format", "stream-json"]), ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
     return [...args, "--mode", permissionPolicy === "read-only" ? "plan" : "accept-edits"];
   }
   if (provider === "codex") {
@@ -101,6 +101,7 @@ export function buildRunArgs(request) {
   const args = ["--print", "--verbose", "--output-format", "stream-json"];
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
+  if (tools) args.push("--tools", tools);
   if (cwd) args.push("--add-dir", cwd);
   if (permissionPolicy) args.push("--permission-mode", permissionPolicy === "read-only" ? "plan" : permissionPolicy === "workspace-write" ? "acceptEdits" : permissionPolicy);
   if (sessionRef) args.push("--resume", sessionRef);
@@ -118,11 +119,11 @@ export function createAdapter(provider) {
       if (!installedProvider(provider).installed) throw new Error(`${provider} CLI가 설치되어 있지 않습니다.`);
       const target = invocation(providerDefinition(provider).command);
       // codex.ps1을 거치면 PowerShell이 인자의 따옴표를 깨뜨리므로 codex prompt는 stdin으로 준다.
-      // Windows 명령줄은 32,767자까지라 긴 claude prompt도 stdin으로 준다.
-      const stdinPrompt = provider === "codex" || (provider === "claude" && process.platform === "win32" && String(request.prompt).length > 20000) ? request.prompt : null;
+      // 명령줄 길이 제한(Windows 32,767자, Linux 인자당 128KiB) 때문에 긴 claude·agy prompt도 stdin으로 준다.
+      const stdinPrompt = provider === "codex" || String(request.prompt).length > 20000 ? request.prompt : null;
       const args = buildRunArgs({ ...request, provider, ...(stdinPrompt ? { prompt: "" } : {}) });
       const child = spawn(target.command, [...target.prefix, ...args], { cwd: request.cwd, stdio: [stdinPrompt ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32", env: { ...process.env, BM_INTERNAL_RUN_ID: request.runId || process.env.BM_INTERNAL_RUN_ID || "" } });
-      if (stdinPrompt) { child.stdin.on("error", () => {}); child.stdin.end(stdinPrompt); }
+      if (stdinPrompt) { child.stdin.on("error", () => {}); child.stdin.end(provider === "agy" ? `${JSON.stringify({ event: "user", message: { content: stdinPrompt } })}\n` : stdinPrompt); }
       return eventsFromChild(child, provider, signal);
     },
     resume(request, signal) {

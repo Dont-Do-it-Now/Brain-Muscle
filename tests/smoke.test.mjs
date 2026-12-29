@@ -11,7 +11,7 @@ import { compressAndStore, measureCompression, recover } from "../src/context.mj
 import { DEFAULT_CONFIG, writeConfig } from "../src/config.mjs";
 import { ContextStore } from "../src/context-store.mjs";
 import { buildRunArgs, classifyProviderError, eventsFromChild, parseProviderStreamLine, probeProvider, providerInvocation } from "../src/adapters.mjs";
-import { acquireLease, createOrchestration, executeOrchestration, getOrchestration, recoverOrchestrations, retryOrchestration, transitionOrchestration, validatePlan } from "../src/orchestrator.mjs";
+import { acquireLease, createOrchestration, executeOrchestration, getOrchestration, recoverOrchestrations, retryOrchestration, transitionOrchestration } from "../src/orchestrator.mjs";
 import { decideFallback, normalizeUsage, retryPlan } from "../src/quota.mjs";
 import { detectProviders } from "../src/providers.mjs";
 import { beginTask, finishTask } from "../src/guardrails.mjs";
@@ -114,11 +114,6 @@ test("오케스트레이션 상태 전이와 lease 중복 실행 방지를 적�
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("계획 검증은 실행 제약과 완료 조건을 누락 없이 요구한다", () => {
-  assert.throws(() => validatePlan({ goal: "x" }), /계획 필드가 없습니다/);
-  assert.doesNotThrow(() => validatePlan({ goal: "x", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] }));
-});
-
 test("quota fallback은 명확한 소진에서만 선택하고 알 수 없는 사용량은 합산하지 않는다", () => {
   assert.equal(normalizeUsage({ inputTokens: 2, outputTokens: 3 }).totalTokens, null);
   assert.equal(decideFallback({ role: "muscle", quota: { status: "unknown" }, candidates: [{ provider: "claude" }], installedProviders: [{ id: "claude", installed: true, authenticated: true }] }).action, "WAITING_QUOTA");
@@ -128,54 +123,12 @@ test("quota fallback은 명확한 소진에서만 선택하고 알 수 없는 �
   assert.equal(retryPlan({ resetAt: new Date(Date.now() + 1000).toISOString(), attempt: 0, now: Date.now() }).status, "SCHEDULED");
 });
 
-test("mock adapter로 Planner-Executor-Reviewer 교차 실행을 검증한다", async () => {
-  const root = mkdtempSync(join(tmpdir(), "bm-test-"));
-  async function* events(text) { yield { type: "started" }; yield { type: "output", data: text }; yield { type: "completed" }; }
-  const adapters = {
-    codex: { run: async function* () { yield* events(JSON.stringify({ goal: "작업", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] })); } },
-    claude: { run: async function* () { yield* events("작업 완료"); } },
-  };
-  try {
-    const run = createOrchestration({ goal: "교차 실행", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
-    const result = await executeOrchestration(run.id, { root, adapters });
-    assert.equal(result.status, "COMPLETED");
-    assert.equal(result.plan.goal, "작업");
-    assert.equal(result.executorOutput, "작업 완료");
-    const reverse = createOrchestration({ goal: "역방향 교차 실행", brain: { provider: "claude" }, muscle: { provider: "codex" }, review: { enabled: false } }, root);
-    const reverseAdapters = {
-      claude: { run: async function* () { yield* events(JSON.stringify({ goal: "작업", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] })); } },
-      codex: { run: async function* () { yield* events("역방향 작업 완료"); } },
-    };
-    const reverseResult = await executeOrchestration(reverse.id, { root, adapters: reverseAdapters });
-    assert.equal(reverseResult.status, "COMPLETED");
-    assert.equal(reverseResult.plan.goal, "작업");
-    assert.equal(reverseResult.executorOutput, "역방향 작업 완료");
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("stream-json envelope 안의 Planner 텍스트를 계획으로 복원한다", async () => {
-  const root = mkdtempSync(join(tmpdir(), "bm-test-"));
-  const plan = JSON.stringify({ goal: "envelope", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] });
-  async function* events(text) { yield { type: "started" }; yield { type: "output", data: text }; yield { type: "completed" }; }
-  const adapters = {
-    codex: { run: async function* () { yield* events(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: plan }] } })); } },
-    claude: { run: async function* () { yield* events("PASS executor"); } },
-  };
-  try {
-    const run = createOrchestration({ goal: "envelope", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
-    const result = await executeOrchestration(run.id, { root, adapters });
-    assert.equal(result.status, "COMPLETED");
-    assert.equal(result.plan.goal, "envelope");
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
 test("review maxReworks 재작업과 quota exhausted 대기를 상태 머신으로 연결한다", async () => {
   const root = mkdtempSync(join(tmpdir(), "bm-test-"));
   let reviews = 0; let executions = 0;
   async function* events(text) { yield { type: "started" }; yield { type: "output", data: text }; yield { type: "completed" }; }
-  const plan = JSON.stringify({ goal: "작업", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] });
   const adapters = {
-    codex: { run: async function* (request) { if (request.prompt.includes("검토")) { reviews += 1; yield* events(reviews === 1 ? "FAIL 수정 필요" : "PASS 완료"); } else yield* events(plan); } },
+    codex: { run: async function* () { reviews += 1; yield* events(reviews === 1 ? "FAIL 수정 필요" : "PASS 완료"); } },
     claude: { run: async function* () { executions += 1; yield* events("실행 완료"); } },
   };
   try {
@@ -185,7 +138,7 @@ test("review maxReworks 재작업과 quota exhausted 대기를 상태 머신으�
     assert.equal(result.reviewRound, 2);
     assert.equal(executions, 2);
 
-    const waiting = createOrchestration({ goal: "quota", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
+    const waiting = createOrchestration({ goal: "quota", brain: { provider: "claude" }, muscle: { provider: "codex" }, review: { enabled: false } }, root);
     const quotaAdapter = { run: async function* () { yield { type: "started" }; yield { type: "failed", errorKind: "quota_exhausted", resetAt: new Date(Date.now() + 60000).toISOString() }; } };
     const waitingResult = await executeOrchestration(waiting.id, { root, adapters: { codex: quotaAdapter, claude: adapters.claude } });
     assert.equal(waitingResult.status, "WAITING_QUOTA");
@@ -197,7 +150,7 @@ test("review maxReworks 재작업과 quota exhausted 대기를 상태 머신으�
     assert.throws(() => retryOrchestration(waiting.id, root), /아직 도래/);
 
     writeConfig({ retry: { baseMs: 0, maxMs: 0, jitterMs: 0, graceMs: 0 } }, "project", root);
-    const ready = createOrchestration({ goal: "quota-ready", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
+    const ready = createOrchestration({ goal: "quota-ready", brain: { provider: "claude" }, muscle: { provider: "codex" }, review: { enabled: false } }, root);
     const readyAdapter = { run: async function* () { yield { type: "started" }; yield { type: "failed", errorKind: "quota_exhausted", resetAt: new Date(Date.now() - 1000).toISOString() }; } };
     const readyResult = await executeOrchestration(ready.id, { root, adapters: { codex: readyAdapter, claude: adapters.claude } });
     assert.equal(readyResult.status, "WAITING_QUOTA");
@@ -207,8 +160,7 @@ test("review maxReworks 재작업과 quota exhausted 대기를 상태 머신으�
     assert.equal(retryStore.db.prepare("SELECT status FROM retry_jobs WHERE run_id = ? ORDER BY id DESC LIMIT 1").get(ready.id).status, "RUNNING");
     retryStore.close();
     const successAdapters = {
-      codex: { run: async function* () { yield* events(plan); } },
-      claude: { run: async function* () { yield* events("재실행 완료"); } },
+      codex: { run: async function* () { yield* events("재실행 완료"); } },
     };
     const resumed = await executeOrchestration(ready.id, { root, adapters: successAdapters });
     assert.equal(resumed.status, "COMPLETED");
@@ -216,7 +168,7 @@ test("review maxReworks 재작업과 quota exhausted 대기를 상태 머신으�
     assert.equal(completedRetryStore.db.prepare("SELECT status FROM retry_jobs WHERE run_id = ? ORDER BY id DESC LIMIT 1").get(ready.id).status, "COMPLETED");
     completedRetryStore.close();
 
-    const authRun = createOrchestration({ goal: "auth", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
+    const authRun = createOrchestration({ goal: "auth", brain: { provider: "claude" }, muscle: { provider: "codex" }, review: { enabled: false } }, root);
     const authAdapter = { run: async function* () { yield { type: "started" }; yield { type: "failed", errorKind: "auth_required" }; } };
     const authResult = await executeOrchestration(authRun.id, { root, adapters: { codex: authAdapter, claude: adapters.claude } });
     assert.equal(authResult.status, "NEEDS_USER");
@@ -226,19 +178,17 @@ test("review maxReworks 재작업과 quota exhausted 대기를 상태 머신으�
 
 test("resume.enabled면 살아 있는 orchestrator가 quota reset 후 자동 재개한다", async () => {
   const root = mkdtempSync(join(tmpdir(), "bm-test-"));
-  const plan = JSON.stringify({ goal: "자동 재개", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] });
-  let planningAttempts = 0;
+  let attempts = 0;
   async function* events(text) { yield { type: "started" }; yield { type: "output", data: text }; yield { type: "completed" }; }
   const adapters = {
-    codex: { run: async function* () { planningAttempts += 1; if (planningAttempts === 1) { yield { type: "started" }; yield { type: "failed", errorKind: "quota_exhausted", resetAt: new Date(Date.now() - 1).toISOString() }; } else yield* events(plan); } },
-    claude: { run: async function* () { yield* events("실행 완료"); } },
+    codex: { run: async function* () { attempts += 1; if (attempts === 1) { yield { type: "started" }; yield { type: "failed", errorKind: "quota_exhausted", resetAt: new Date(Date.now() - 1).toISOString() }; } else yield* events("실행 완료"); } },
   };
   try {
     writeConfig({ resume: { enabled: true }, retry: { baseMs: 0, maxMs: 0, jitterMs: 0, graceMs: 0 } }, "project", root);
-    const run = createOrchestration({ goal: "자동 재개", brain: { provider: "codex" }, muscle: { provider: "claude" }, review: { enabled: false } }, root);
+    const run = createOrchestration({ goal: "자동 재개", brain: { provider: "claude" }, muscle: { provider: "codex" }, review: { enabled: false } }, root);
     const result = await executeOrchestration(run.id, { root, adapters });
     assert.equal(result.status, "COMPLETED");
-    assert.equal(planningAttempts, 2);
+    assert.equal(attempts, 2);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

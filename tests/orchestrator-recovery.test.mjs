@@ -10,9 +10,8 @@ import { ContextStore } from "../src/context-store.mjs";
 import { orchestrateOnHost } from "../src/orchestrate-host.mjs";
 import { acquireLease, createOrchestration, executeOrchestration, leaseActive, getOrchestration, recoverOrchestrations, transitionOrchestration } from "../src/orchestrator.mjs";
 
-const PLAN = JSON.stringify({ goal: "g", constraints: [], files: [], steps: [], acceptance: [], tests: [], forbidden: [] });
 const FAST = { baseMs: 0, maxMs: 0, jitterMs: 0, graceMs: 0 };
-const stageOf = (request) => request.permissionPolicy !== "read-only" ? "구현" : request.prompt.includes("검토하고 PASS") ? "검토" : "계획";
+const stageOf = (request) => request.permissionPolicy !== "read-only" ? "구현" : "검토";
 // respond(stage, n)이 문자열이면 답변, 객체면 실패 이벤트로 끝난다.
 function fake(respond) {
   const calls = []; const counts = {};
@@ -34,13 +33,13 @@ async function scenario(config, respond, fallback) {
     return { result, jobs, calls: adapter.calls, stages: adapter.calls.map(([stage]) => stage) };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
-const done = (stage) => stage === "계획" ? PLAN : stage === "검토" ? "**PASS** 확인" : "완료";
+const done = (stage) => stage === "검토" ? "**PASS** 확인" : "완료";
 const past = () => new Date(Date.now() - 1000).toISOString();
 
 test("stream이 알려준 reset 시각으로 재개하고 끝난 단계는 다시 하지 않는다", async () => {
   const exhausted = { errorKind: "quota_exhausted", quota: { status: "rejected", resetAt: past() } };
-  const { result, stages, jobs } = await scenario({ resume: { enabled: true }, retry: FAST }, (stage, n) => (stage !== "계획" && n === 1 ? exhausted : done(stage)));
-  assert.equal(result.status, "COMPLETED"); assert.deepEqual(stages, ["계획", "구현", "구현", "검토", "검토"]);
+  const { result, stages, jobs } = await scenario({ resume: { enabled: true }, retry: FAST }, (stage, n) => (n === 1 ? exhausted : done(stage)));
+  assert.equal(result.status, "COMPLETED"); assert.deepEqual(stages, ["구현", "구현", "검토", "검토"]);
   assert.deepEqual(jobs, ["REPLACED", "COMPLETED"]);
 });
 
@@ -53,16 +52,16 @@ test("fallback을 켜면 같은 CLI의 후보 모델로 이어서 실행한다",
   const fallback = { enabled: true, brain: [], muscle: [{ provider: "codex", model: "other-cli" }, { model: "haiku" }] };
   const respond = (stage, _, request) => (stage === "구현" && request.model === "sonnet" ? { errorKind: "quota_exhausted" } : done(stage));
   const on = await scenario({}, respond, fallback);
-  assert.equal(on.result.status, "COMPLETED"); assert.deepEqual(on.calls.map(([stage, model]) => `${stage}:${model}`), ["계획:opus", "구현:sonnet", "구현:haiku", "검토:opus"]);
+  assert.equal(on.result.status, "COMPLETED"); assert.deepEqual(on.calls.map(([stage, model]) => `${stage}:${model}`), ["구현:sonnet", "구현:haiku", "검토:opus"]);
   assert.equal(on.result.fallback.enabled, true);
   const off = await scenario({}, respond, { ...fallback, enabled: false }); assert.equal(off.result.status, "WAITING_QUOTA");
-  const none = await scenario({}, (stage) => (stage === "구현" ? { errorKind: "quota_exhausted" } : done(stage)), fallback); assert.equal(none.result.status, "WAITING_QUOTA"); assert.equal(none.stages.length, 3);
+  const none = await scenario({}, (stage) => (stage === "구현" ? { errorKind: "quota_exhausted" } : done(stage)), fallback); assert.equal(none.result.status, "WAITING_QUOTA"); assert.equal(none.stages.length, 2);
 });
 
 test("일시 오류 재시도는 켰을 때 읽기 전용 단계에만 적용한다", async () => {
   const flaky = (target) => (stage, n) => (stage === target && n === 1 ? { errorKind: "transient" } : done(stage));
-  assert.equal((await scenario({ retry: { ...FAST, enabled: true } }, flaky("계획"))).result.status, "COMPLETED");
-  await assert.rejects(scenario({ retry: FAST }, flaky("계획")), /Planner/);
+  assert.equal((await scenario({ retry: { ...FAST, enabled: true } }, flaky("검토"))).result.status, "COMPLETED");
+  await assert.rejects(scenario({ retry: FAST }, flaky("검토")), /Reviewer/);
   await assert.rejects(scenario({ retry: { ...FAST, enabled: true } }, flaky("구현")), /Executor/);
 });
 
@@ -93,7 +92,7 @@ test("설정 파일의 fallback과 maxReworks가 host 실행까지 전달된다"
     writeConfig({ orchestrator: { review: { maxReworks: 1 }, fallback: { enabled: true, brain: [], muscle: [{ model: "haiku" }] } } }, "project", root);
     const adapter = fake((stage, n, request) => (stage === "구현" && request.model === "sonnet" ? { errorKind: "quota_exhausted" } : stage === "검토" && n === 1 ? "FAIL 고쳐 주세요" : done(stage)));
     const result = await orchestrateOnHost({ goal: "x", host: "claude", root, adapters: { claude: adapter } });
-    assert.equal(result.status, "COMPLETED"); assert.deepEqual(adapter.calls.map(([stage, model]) => `${stage}:${model}`), ["계획:opus", "구현:sonnet", "구현:haiku", "검토:opus", "구현:haiku", "검토:opus"]);
+    assert.equal(result.status, "COMPLETED"); assert.deepEqual(adapter.calls.map(([stage, model]) => `${stage}:${model}`), ["구현:sonnet", "구현:haiku", "검토:opus", "구현:haiku", "검토:opus"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
