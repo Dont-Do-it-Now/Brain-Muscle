@@ -287,3 +287,20 @@
 - 수정: `fullyIdle: false`여도 재진입한다. `bm goal wait`가 새 턴을 열려고 대기하는 동안(`STATE.json`의 `wait_until`)에만 턴을 끝낸다.
 - 환경: `better-sqlite3`가 Node 22용(ABI 127)이라 Node 24에서 로드되지 않아 `npm rebuild better-sqlite3`로 복구했다. Node 주 버전을 바꾸면 다시 필요하다.
 - 검증: `npm run build` 통과, `npm test` 106/106 통과. 실제 AGY 1.6.4 비대화형 시험에서 비daemon 서버를 켠 채(`fullyIdle: false`) 12사이클 연속, 턴 넘김 1회 포함. 대화형 화면은 미확인.
+
+### README 성능 지표 (2026-12-28)
+- `benchmarks/savings.mjs`(출력 크기), `benchmarks/claude-session.mjs`(실제 Claude 세션 비교) 추가. 결과와 한계는 [RESULTS.md](benchmarks/RESULTS.md).
+- `benchmarks/orchestrate-compare.mjs` 추가. orchestrate는 opus 단독 대비 비용 약 2배, 테스트 통과율은 세 방식 모두 100%라 README에 비용 절감 기능이 아님을 명시했다.
+- README 첫 화면을 실측 지표와 차트(`docs/assets/`, 라이트·다크)로 교체했다. `bm gain`의 94%는 한 번의 실행이 86%를 차지해 싣지 않았다.
+
+### 별도 swarm 기능 (2026-12-29)
+- 사용량이 많아 orchestrate와 분리했다. `src/swarm.mjs`, MCP `swarm`, `/bm:swarm`·`bm-swarm` 추가. brain이 파일을 겹치지 않게 나누고 muscle 2~5개가 동시에 구현한 뒤, 지정한 검사(없으면 brain 검토)를 거친다.
+- AGY `/swarm`의 메시지 보드·상시 작업자·전용 화면은 데몬·GUI 금지 원칙에 맞지 않아 넣지 않았다.
+- 제한: 작업자는 같은 workspace를 쓰므로 맡지 않은 파일의 변경은 막지 못하고 찾아서 보고한다. quota로 멈추면 자동 재개하지 않는다.
+- 검증: 실제 Claude에서 1회 완료(51/51). Codex·AGY 실제 실행은 미확인. 결과는 [RESULTS.md](benchmarks/RESULTS.md).
+
+### orchestrate를 구현→검토로 단순화 (2026-12-29)
+- 계획 단계를 없애고, BM이 목표·변경분·검사 결과를 정리해 brain에게 검토받는다. 이유와 대안은 [ADR-003](docs/ADR-003-ORCHESTRATE-REVIEW-PACK.md).
+- AGY 기본 모델을 Hydrogen Medium(구현)과 Neon Low(검토)로 바꿨다. 긴 prompt는 AGY에서도 stdin으로 넘긴다.
+- AGY에서 Carbon Low 단독보다 시간 −41%, 5시간 한도 −77%, 통과율 동일(과제 2종, 3회씩). 수치와 한계는 [RESULTS.md](benchmarks/RESULTS.md).
+- 미완료: Claude에서 새 방식의 반복 측정, Terminal-Bench, AGY·Codex의 swarm 실제 실행, Codex의 새 orchestrate 실제 실행.

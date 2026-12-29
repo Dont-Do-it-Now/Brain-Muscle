@@ -1,6 +1,144 @@
 # Brain & Muscle
 
-Brain & Muscle is a local-first `bm` CLI for Codex CLI, Claude Code, and Antigravity (AGY). It uses recoverable context handling, explicit provider state, shared JSON settings, and local execution guardrails.
+**Stop paying for tool output your model never needed.** Brain & Muscle (`bm`) trims noisy test runs, diffs, searches, and logs before they fill the context window, and keeps every original on your disk. It works with Claude Code, Antigravity (AGY), and Codex CLI.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/session-dark.svg">
+  <img src="docs/assets/session-light.svg" alt="Claude Code session with and without BM: input tokens down 27.5%, cost down 49.5%, 8 of 8 correct answers on both sides" width="880">
+</picture>
+
+## What you get
+
+- **Smaller context.** Seven typical command outputs shrank by 83.6% in total, and all 5 planted error lines survived.
+- **Nothing lost.** Each replaced output is stored locally and restored with a SHA-256 check through `bm recover`.
+- **[Goal mode](#goal-mode-keep-improving-without-being-asked).** Set a goal once and BM starts each next cycle by itself, until progress stops or you pause it.
+- **[Orchestrate](#orchestrate-build-fast-review-with-the-full-picture).** In AGY, 41% less time and 77% less quota than Gemini Carbon alone on two coding tasks, with the same checks passed.
+- **[Swarm](#swarm-several-muscles-at-once).** A separate command for large work: two to five models build different files at the same time.
+- **Local and light.** No background daemon and no telemetry. The MCP process used about 25 MB of memory and 0.04% of one CPU core when idle.
+
+## Results
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/output-dark.svg">
+  <img src="docs/assets/output-light.svg" alt="Tool output size before and after BM for seven kinds of command output, 83.6% smaller in total" width="880">
+</picture>
+
+| Claude Code session, median of 8 per side | Without BM | With BM | Change |
+|---|---:|---:|---:|
+| Input tokens, including cached | 163,645 | 118,563 | **−27.5%** |
+| Cost reported by the CLI | $0.0097 | $0.0049 | **−49.5%** |
+| Output tokens | 537 | 616 | +14.7% |
+| Wall time | 5.7 s | 6.4 s | +13.0% |
+| Correct answers | 8/8 | 8/8 | same |
+
+| Local speed and stability | Measured |
+|---|---:|
+| Search 1,900 files for one pattern (P50) | 116 ms |
+| Hook run on a large output (P50) | about 60 ms |
+| Errors in 5,000 consecutive MCP tool calls | 0 |
+
+**How to read these numbers.** The session test uses Haiku 5.5 and three commands that each print 320 to 400 lines, which is where BM helps most. Sessions with short outputs save little or nothing, and each hook call adds a short delay. Codex does not let plugins replace tool output, so these savings apply to Claude Code and AGY only, and the session comparison was run only in Claude Code.
+
+Measure it yourself:
+
+```sh
+node benchmarks/savings.mjs               # output sizes, no model calls
+node benchmarks/claude-session.mjs        # real Claude Code sessions, uses your quota
+node benchmarks/orchestrate-compare.mjs   # orchestrate vs single models, uses a lot of quota
+bm gain                                   # savings from your own work
+```
+
+Test conditions and earlier results are in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md).
+
+## Goal mode: keep improving without being asked
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/goal-dark.svg">
+  <img src="docs/assets/goal-light.svg" alt="Goal mode loop: find, change, record, then start the next cycle automatically; stop and ask after two cycles without progress" width="880">
+</picture>
+
+Agents tend to finish one round and ask "shall I continue?" Goal mode answers for you. State is saved in `.improvement/STATE.json`, so you can see what was done and pick it up later.
+
+```text
+/bm:goal Improve reliability and test coverage     # Claude Code
+/bm-goal Improve reliability and test coverage     # AGY; choose the bm-goal skill in Codex
+```
+
+| Longest consecutive test run | Cycles |
+|---|---:|
+| Claude Code | 11 |
+| Codex | 11 |
+| AGY | 20 |
+
+- **Knows when to stop.** Two cycles in a row without progress end the loop and hand control back to you. `bm goal pause` stops it at any time.
+- **Stays in its lane.** Only the session that started the goal continues. Other sessions in the same project end normally.
+- **Gets past AGY's turn limit.** AGY allows 10 automatic continuations per turn, so BM opens a new turn before reaching it.
+- **Not blocked by servers or hung commands.** In AGY, unfinished background tasks no longer end the goal.
+
+These runs used small test cycles to check continuation. They do not measure how much the code improved. Every cycle uses your quota. See [settings](#continuous-goal-mode).
+
+## Orchestrate: build fast, review with the full picture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/orchestrate-result-dark.svg">
+  <img src="docs/assets/orchestrate-result-light.svg" alt="In AGY, BM orchestrate took 234 seconds against 395 for Gemini Carbon alone, and used 7 points of five-hour quota against 31" width="880">
+</picture>
+
+A fast model writes the code. BM then packs your goal, the diff, and the test result, and a second model reviews that pack for anything the tests missed.
+
+| AGY, two coding tasks, three runs each | Gemini Carbon alone | BM orchestrate | Change |
+|---|---:|---:|---:|
+| Time, sum of task medians | 395 s | 234 s | **−41%** |
+| 5-hour Gemini quota, all six runs | 31 points | 7 points | **−77%** |
+| Runs that passed every hidden check | 6/6 | 6/6 | same |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/orchestrate-dark.svg">
+  <img src="docs/assets/orchestrate-light.svg" alt="Orchestrate flow: the muscle builds, BM packs the goal, diff and test result, the brain reviews the pack, with one fix by default when the review does not pass" width="880">
+</picture>
+
+```text
+/bm:orchestrate Add input validation to the signup form. Check with npm test     # Claude Code
+/bm-orchestrate Add input validation to the signup form. Check with npm test     # AGY; choose the bm-orchestrate skill in Codex
+```
+
+- **A cheaper review.** With the pack, Opus read 70% fewer input tokens and cost 39% less than when it searched the repository itself. Either way it caught all three planted bugs, none of which the tests covered (one task, one run per bug).
+- **Your work stays separate.** The diff covers only what the run changed, not your earlier uncommitted edits. BM does not touch your Git index or commits.
+- **Asks when it is stuck.** A failed test, a blocked model, or a failed review gets one fix by default. If that is not enough, BM stops and tells you.
+- **Picks up where it stopped.** After a quota stop, the run resumes from the same stage. This was tested with simulated quota errors.
+
+| CLI | Reviews (brain) | Builds (muscle) |
+|---|---|---|
+| Claude Code | `opus` | `sonnet` |
+| Codex | `gpt-6.2-sol` | `gpt-6-luna` |
+| AGY | `gemini-4-neon-low` | `gemini-4-hydrogen-medium` |
+
+Know the limits of these numbers. The two tasks are our own, not a public benchmark, and Carbon ran at low effort. The building model alone was faster still (176 s) and also passed every check, so the review is there for bugs your tests do not cover. AGY reports quota in whole percentages, so the quota figures are approximate. Details are in [RESULTS.md](benchmarks/RESULTS.md).
+
+## Swarm: several muscles at once
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/swarm-dark.svg">
+  <img src="docs/assets/swarm-light.svg" alt="Swarm flow: the brain splits the files, two to five muscles build at the same time, then your test command or a review covers the combined result" width="880">
+</picture>
+
+Swarm trades tokens for speed on work that divides cleanly across files. It is a separate command because of that cost, and it never starts on its own.
+
+| Claude Code, three features in one repository | Time | Cost | Input tokens |
+|---|---:|---:|---:|
+| Sonnet alone, median of 2 | 207 s | $0.66 | 358K |
+| Swarm, median of 2 | **118 s (−43%)** | $1.23 (+86%) | 1,055K |
+
+All runs passed 116 of 116 hidden checks. Two runs per side is an early result, and the Sonnet runs varied a lot (145 s and 269 s). Swarm has not been run with real models in Codex or AGY yet.
+
+```text
+/bm:swarm Add tags, undo and recurring tasks. Check with npm test     # Claude Code
+/bm-swarm Add tags, undo and recurring tasks. Check with npm test     # AGY; choose the bm-swarm skill in Codex
+```
+
+- **One owner per file.** BM rejects a plan that gives the same file to two workers. If a file nobody owns changes, BM reports it.
+- **Stops before spending more.** If the work does not divide, BM ends after planning and leaves your files unchanged.
+- **Checks the combined result.** BM runs your test command after the workers finish. Without one, the brain reviews how the parts fit together. A failure gets one fix by default before BM asks you.
 
 ## Install
 
@@ -75,7 +213,7 @@ agy plugin enable brain-muscle
 agy plugin list --json
 ```
 
-The `/bm:orchestrate`, `/bm:status`, `/bm:config`, `/bm:goal` commands (`bm-orchestrate`, `bm-status`, `bm-config`, `bm-goal` skills in Codex and AGY) are installed separately with `bm setup --apply`. The plugin provides the `brain-muscle-acceleration` MCP server, and the `brain-muscle-snapshot` SessionStart hook. To update to the latest remote branch, reinstall the plugin:
+The `/bm:orchestrate`, `/bm:status`, `/bm:config`, `/bm:goal`, `/bm:swarm` commands (`bm-orchestrate`, `bm-status`, `bm-config`, `bm-goal`, `bm-swarm` skills in Codex and AGY) are installed separately with `bm setup --apply`. The plugin provides the `brain-muscle-acceleration` MCP server, and the `brain-muscle-snapshot` SessionStart hook. To update to the latest remote branch, reinstall the plugin:
 
 ```sh
 agy plugin uninstall brain-muscle
@@ -262,7 +400,7 @@ Contracts contain the goal, related files, constraints, and acceptance criteria.
 
 ## Orchestrator
 
-The orchestrator keeps the existing Single mode and adds an explicit Planner/Executor run:
+The orchestrator keeps the existing Single mode and adds an explicit builder and reviewer run:
 
 ```sh
 bm orchestrate create --goal "Task goal" --brain codex   # brain and muscle must use the same CLI
@@ -275,14 +413,14 @@ bm orchestrate execute <run-id>
 Role models come from `orchestrator.hosts.<cli>.brain|muscle`. When a run stops on quota it continues from the step that stopped instead of planning again.
 
 - `resume.max_retries` (default `3`): how many times a live run resumes by itself. After that it stays `WAITING_QUOTA`.
-- `retry.enabled` (default `false`): retries transient connection errors, only in the read-only planning and review steps.
+- `retry.enabled` (default `false`): retries transient connection errors, only in the read-only review step.
 - `orchestrator.fallback` (default off): continues with the next candidate model after confirmed quota exhaustion. A candidate from another CLI is used only when `handoff.cross_provider` is `true`.
 
 ```sh
 bm config set orchestrator.fallback '{"enabled":true,"brain":[],"muscle":[{"model":"haiku"}]}'
 ```
 
-Execution is provider-aware and uses the verified CLI flags available in the local probe. The planner is read-only, the executor uses the configured write policy, and review is optional. A quota retry job is scheduled only when the provider supplies a reset timestamp; with `resume.enabled=true`, a live orchestrator waits for reset plus the configured grace and resumes the same run, while `bm orchestrate retry` remains the explicit path when resume is off. `agy` is detected as unsupported when its CLI is absent; it is never guessed or silently substituted. Model lists and quota exhaustion remain unknown until the provider exposes authoritative evidence.
+Execution is provider-aware and uses the verified CLI flags available in the local probe. The executor uses the configured write policy, the reviewer is read-only, and review is optional. A quota retry job is scheduled only when the provider supplies a reset timestamp; with `resume.enabled=true`, a live orchestrator waits for reset plus the configured grace and resumes the same run, while `bm orchestrate retry` remains the explicit path when resume is off. `agy` is detected as unsupported when its CLI is absent; it is never guessed or silently substituted. Model lists and quota exhaustion remain unknown until the provider exposes authoritative evidence.
 
 ## Benchmark
 
@@ -297,7 +435,7 @@ With two paths it alternates samples between them and prints P50/P95/P99/max. It
 Implemented locally:
 
 - `bm` CLI, `.bm/` state, atomic JSON configuration, TUI/Skill schema parity
-- explicit Orchestrator Planner/Executor path, same-CLI fallback, and quota resume (mock-verified; real quota exhaustion not observed)
+- explicit Orchestrator builder/reviewer path, same-CLI fallback, and quota resume (mock-verified; real quota exhaustion not observed)
 - provider discovery and conservative state reporting
 - recoverable context compression and SHA-256 restoration
 - Claude `PostToolUse` response generation
