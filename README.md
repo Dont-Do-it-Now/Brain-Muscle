@@ -149,7 +149,7 @@ git clone https://github.com/Dont-Do-it-Now/Brain-Muscle
 cd Brain-Muscle
 npm install
 npm pack
-npm exec --package ./brain-muscle-cli-0.2.5.tgz -- bm --help
+npm exec --package ./brain-muscle-cli-0.3.0.tgz -- bm --help
 ```
 
 First-run setup is deliberately preview-first:
