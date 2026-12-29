@@ -36,18 +36,21 @@ function schemaFor(name) {
   return { type: "object", properties: { cwd: { type: "string" }, maxChars: { type: "integer", minimum: 500, maximum: 8800 }, [field]: { type: "array", minItems: 1, maxItems: name === "batch_search" ? 20 : name === "quick_outline" ? 40 : name === "read_slices" ? 30 : name === "apply_edits" ? 50 : 12, items: itemSchemas[name] }, ...(name === "run_checks" ? { concurrency: { type: "integer", minimum: 1, maximum: 8 }, timeoutSec: { type: "integer", minimum: 1, maximum: 600 } } : name === "apply_edits" ? { dryRun: { type: "boolean" }, bestEffort: { type: "boolean" } } : {}) }, required: [field], additionalProperties: true };
 }
 
-export function createMcpServer({ cwd = process.cwd(), provider = "unknown", coreFactory = null, onMetric = null, store = null, sessionId = null, host = null, orchestrate = null, notify = null } = {}) {
+export function createMcpServer({ cwd = process.cwd(), provider = "unknown", coreFactory = null, onMetric = null, store = null, sessionId = null, host = null, orchestrate = null, swarm = null, notify = null } = {}) {
   const tools = ACCELERATION_TOOLS.map((name) => ({ name, description: descriptions[name], inputSchema: schemaFor(name), annotations: { readOnlyHint: READ_ONLY.has(name), openWorldHint: false } }));
-  tools.push({ name: "orchestrate", description: "지금 쓰는 CLI 안에서 상위 모델이 계획·검토하고 빠른 모델이 구현합니다. 여러 파일을 고치는 큰 작업에만 사용하세요.", inputSchema: { type: "object", properties: { goal: { type: "string" }, review: { type: "boolean" } }, required: ["goal"], additionalProperties: false } });
+  const checkSchema = { type: "object", description: "구현한 뒤 실행할 검사 명령. 사용자가 지정한 경우에만 넣으세요.", properties: { command: { type: "string" }, args: { type: "array", items: { type: "string" } } }, required: ["command"], additionalProperties: false };
+  tools.push({ name: "orchestrate", description: "지금 쓰는 CLI 안에서 빠른 모델이 구현하고 상위 모델이 정리된 변경분을 검토합니다. 여러 파일을 고치는 큰 작업에만 사용하세요.", inputSchema: { type: "object", properties: { goal: { type: "string" }, review: { type: "boolean" }, check: checkSchema }, required: ["goal"], additionalProperties: false } });
+  tools.push({ name: "swarm", description: "상위 모델이 파일을 겹치지 않게 나누고 빠른 모델 2~5개가 동시에 구현한 뒤 검사하거나 검토합니다. 사용량이 많이 드니 사용자가 swarm을 직접 요청했을 때만 사용하세요.", inputSchema: { type: "object", properties: { goal: { type: "string" }, check: checkSchema }, required: ["goal"], additionalProperties: false } });
   // 무거운 모듈(SQLite, orchestrator)은 쓰는 도구를 부를 때만 읽는다.
   const needStore = () => { if (!store) throw new Error("context store가 준비되지 않았습니다."); return store; };
   const ownSession = (args) => args.sessionId || sessionId || process.env.BM_SESSION_ID || null;
   const call = async (name, args = {}, { progressToken, signal } = {}) => {
-    if (name === "orchestrate") {
+    if (name === "orchestrate" || name === "swarm") {
       let progress = 0;
       const onStage = (message) => { if (progressToken !== undefined) notify?.({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: ++progress, message } }); };
+      if (name === "swarm") return (swarm || (await import("./swarm.mjs")).swarmOnHost)({ goal: args.goal, check: args.check, host, root: cwd, signal, onStage });
       const run = orchestrate || (await import("./orchestrate-host.mjs")).orchestrateOnHost;
-      return run({ goal: args.goal, review: args.review, host, root: cwd, signal, onStage });
+      return run({ goal: args.goal, review: args.review, check: args.check, host, root: cwd, signal, onStage });
     }
     if (name === "ctx_execute") return (await import("./tool-router.mjs")).routeToolRequest(args, { cwd, provider, sessionId: ownSession(args), runId: process.env.BM_TASK_ID || null, store, signal });
     if (name === "ctx_index") {
