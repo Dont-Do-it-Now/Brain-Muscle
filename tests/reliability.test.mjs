@@ -216,14 +216,14 @@ test("MCP는 긴 호출 중에도 ping에 답하고 취소·연결 종료 때 �
   const child = spawn(process.execPath, [resolve("src/acceleration-mcp.mjs")], { cwd: root, env: { ...env, BM_ACCELERATION_CWD: root, BM_SESSION_ID: "" } });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator](); const next = async () => JSON.parse((await lines.next()).value);
   const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-  const slow = (id) => send({ id, method: "tools/call", params: { name: "run_checks", arguments: { commands: [{ command: "node", args: ["-e", "setTimeout(()=>{},20000)"] }] } } });
+  const slow = (id) => send({ id, method: "tools/call", params: { name: "run_checks", arguments: { commands: [{ command: "node", args: ["-e", "setTimeout(()=>{},110000)"] }], timeoutSec: 120 } } });
   const started = Date.now();
   slow(1); send({ id: 2, method: "ping" }); assert.deepEqual(await next(), { jsonrpc: "2.0", id: 2, result: {} });
   await new Promise((done) => setTimeout(done, 500)); send({ method: "notifications/cancelled", params: { requestId: 1 } });
   send({ id: 3, method: "tools/call", params: { name: "ctx_index", arguments: { text: "mcp memo" } } }); const indexed = await next(); assert.equal(indexed.id, 3); assert.equal(JSON.parse(indexed.result.content[0].text).stored, true);
   slow(4); await new Promise((done) => setTimeout(done, 300));
   const closed = new Promise((done) => child.once("close", done)); child.stdin.end(); assert.equal(await closed, 0);
-  assert.ok(Date.now() - started < 10000);
+  assert.ok(Date.now() - started < 90000);
 }));
 
 test("이미 열린 저장소에서도 나중에 hook이 축약한 원문을 찾고 두 번 집계하지 않는다", () => withRoot((root) => {

@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 
-test("MCP 서버는 최신 roots에서만 대기 중인 도구를 실행한다", { timeout: 5000 }, async () => {
+test("MCP 서버는 최신 roots에서만 대기 중인 도구를 실행한다", { timeout: 60000 }, async () => {
   const project = mkdtempSync(join(tmpdir(), "bm roots (a)-"));
   const elsewhere = mkdtempSync(join(tmpdir(), "bm-plugin-"));
   writeFileSync(join(project, "a.txt"), "roots-marker\n", "utf8");

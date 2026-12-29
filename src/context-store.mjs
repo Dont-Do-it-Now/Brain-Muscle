@@ -88,13 +88,13 @@ export class ContextStore {
     this.path = join(this.dir, "context.sqlite");
     this.db = new Database(this.path, { timeout: Math.max(0, Math.min(30000, Number(busyTimeout) || 5000)) });
     try {
+      this.db.pragma("synchronous = NORMAL");
       if (this.db.pragma("user_version", { simple: true }) !== SCHEMA_VERSION) {
         this.db.pragma("auto_vacuum = INCREMENTAL"); // 새 DB에만 적용된다. 기존 DB는 gc가 바꾼다.
         this.db.pragma("journal_mode = WAL");
-        this.db.exec(SCHEMA);
-        this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
+        // 문장마다 디스크에 기록하면 느린 디스크에서 첫 실행이 오래 걸리므로 한 번에 묶는다.
+        this.db.transaction(() => { this.db.exec(SCHEMA); this.db.pragma(`user_version = ${SCHEMA_VERSION}`); }).immediate();
       }
-      this.db.pragma("synchronous = NORMAL");
       this.db.pragma("foreign_keys = ON");
     } catch (error) { this.db.close(); throw error; }
     this.drainSpool({ budgetMs: drainBudgetMs });
