@@ -62,7 +62,7 @@ export const DEFAULT_CONFIG = {
     storage: {
       maxDbMiB: 256, maxSourceMiB: 16, minFreeDiskMiB: 512,
       retentionDays: 7, completedRetentionDays: 3, maxCheckpointsPerSession: 5,
-      statsRetentionDays: 30, recoveryRetentionDays: 0, trigramIndex: false,
+      statsRetentionDays: 30, recoveryRetentionDays: 7, trigramIndex: false,
       activeSessionProtection: true, pinExempt: true,
     },
   },

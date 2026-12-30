@@ -68,7 +68,7 @@
             "minFreeDiskMiB": { "type": "integer", "minimum": 0 }, "retentionDays": { "type": "integer", "minimum": 0 },
             "completedRetentionDays": { "type": "integer", "minimum": 0 }, "maxCheckpointsPerSession": { "type": "integer", "minimum": 1 },
             "statsRetentionDays": { "type": "integer", "minimum": 0 },
-            "recoveryRetentionDays": { "type": "integer", "minimum": 0, "description": "0이면 .bm/recovery의 원문을 자동으로 지우지 않는다." }
+            "recoveryRetentionDays": { "type": "integer", "minimum": 0, "default": 7, "description": ".bm/recovery 원문 보존 일수(기본 7). 0이면 자동으로 지우지 않는다." }
           }
         }
       }

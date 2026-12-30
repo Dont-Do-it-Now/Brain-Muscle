@@ -332,7 +332,7 @@ some-command | bm compress
 bm recover sha256:<hash>
 ```
 
-Original bytes are stored in `.bm/recovery/` and verified with SHA-256. They are never deleted automatically unless you opt in with `contextOptimization.storage.recoveryRetentionDays` (default `0`, keep forever). `bm context stats` shows their size. Code blocks, commands, errors, stack traces, and diff-like lines are preserved. If compression is not smaller, input passes through unchanged.
+Originals are stored in `.bm/recovery/` and verified with SHA-256. Known secret patterns (tokens, API keys, passwords, bearer headers, URL credentials) are masked with the same `redact()` used elsewhere before the file is written, so a recovered original shows `[REDACTED]` in their place. Files older than `contextOptimization.storage.recoveryRetentionDays` (default `7`) are removed during store cleanup; set it to `0` to keep them forever. `bm context stats` shows their size. Code blocks, commands, errors, stack traces, and diff-like lines are preserved. If compression is not smaller, input passes through unchanged.
 
 ### SQLite context pipeline
 

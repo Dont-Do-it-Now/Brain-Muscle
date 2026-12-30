@@ -319,7 +319,7 @@ export class ContextStore {
     this.cleanRecovery(Number(storage.recoveryRetentionDays || 0) * day);
     this.maintenance({ compact: true }); return this.stats();
   }
-  // 원문 파일은 bm recover가 쓰므로 recoveryRetentionDays를 설정했을 때만 지운다.
+  // 원문 파일은 bm recover가 쓰므로 recoveryRetentionDays(기본 7일)가 지난 것만 지운다. 0이면 지우지 않는다.
   // 강제 종료로 남은 고아 .tmp 파일은 보존 설정과 무관하게 1시간이 지나면 회수한다.
   cleanRecovery(maxAgeMs) {
     const dir = join(projectDir(this.root), "recovery"); let removed = 0;

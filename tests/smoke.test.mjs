@@ -40,6 +40,20 @@ test("축약 원문은 SHA-256으로 복구된다", () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("축약 원문은 비밀값을 가린 뒤 저장된다", () => {
+  const root = mkdtempSync(join(tmpdir(), "bm-test-"));
+  try {
+    const line = "repeated output line that is long enough to make recoverable shrinking useful ".repeat(4);
+    const secret = `ghp_${"a".repeat(30)}`;
+    const original = `${line}\nAPI_KEY=abc123\nAuthorization: Bearer abcdefghijklmnop123\n${secret}\n${line}\n${line}\n${line}`;
+    const result = compressAndStore(original, root);
+    assert.equal(result.changed, true);
+    const stored = readFileSync(result.path, "utf8");
+    for (const value of ["abc123", "abcdefghijklmnop123", secret]) assert.ok(!stored.includes(value), value);
+    assert.equal(recover(result.reference, root), stored);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("context 측정은 축약 전후 크기와 추정 토큰 절감을 분리해 반환한다", () => {
   const line = "repeated output line ".repeat(20);
   const result = measureCompression(`${line}\n${line}\n${line}\n${line}`);
