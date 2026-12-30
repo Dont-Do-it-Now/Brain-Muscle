@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { replaceFile } from "./atomic.mjs";
 import { projectDir, projectRoot } from "./config.mjs";
 
 function safeName(name) {
@@ -35,7 +36,7 @@ export function recordBenchmark(name, options, root = projectRoot()) {
   mkdirSync(join(projectDir(root), "benchmarks"), { recursive: true, mode: 0o700 });
   const state = existsSync(target.state) ? JSON.parse(readFileSync(target.state, "utf8")) : { name: safeName(name), createdAt: new Date().toISOString(), samples: {} };
   state.samples[mode] = { provider: options.provider || "unknown", model: options.model || null, source: options.source || "manual", providerVisible: options.providerVisible === "true", inputTokens: number(options.input, "--input"), outputTokens: number(options.output, "--output", true), cacheReadTokens: number(options.cacheRead, "--cache-read", true), cacheWriteTokens: number(options.cacheWrite, "--cache-write", true), recordedAt: new Date().toISOString() };
-  writeFileSync(target.state, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+  replaceFile(target.state, JSON.stringify(state, null, 2) + "\n", 0o600);
   return state.samples[mode];
 }
 
@@ -48,6 +49,6 @@ export function writeBenchmarkReport(name, task, root = projectRoot()) {
   const confidence = baseline.source === "provider" && bm.source === "provider" && baseline.providerVisible && bm.providerVisible ? "provider-confirmed" : "not-provider-confirmed";
   const report = ["# Token Savings Benchmark", "", `- Task: ${task || "Not provided"}`, `- Generated: ${new Date().toISOString()}`, `- Git commit: ${gitCommit(root) || "unknown"}`, `- Confidence: ${confidence}`, "", "| Metric | Without BM | With BM | Difference |", "|---|---:|---:|---:|", `| Provider | ${baseline.provider} | ${bm.provider} | - |`, `| Model | ${baseline.model || "unknown"} | ${bm.model || "unknown"} | - |`, `| Source | ${baseline.source} | ${bm.source} | - |`, `| Provider-visible replacement | ${baseline.providerVisible} | ${bm.providerVisible} | - |`, `| Input tokens | ${baseline.inputTokens} | ${bm.inputTokens} | ${savedInput} (${percent(baseline.inputTokens ? savedInput / baseline.inputTokens : 0)}) |`, `| Output tokens | ${baseline.outputTokens ?? "unknown"} | ${bm.outputTokens ?? "unknown"} | ${savedOutput ?? "unknown"} |`, `| Cache read tokens | ${baseline.cacheReadTokens ?? "unknown"} | ${bm.cacheReadTokens ?? "unknown"} | - |`, `| Cache write tokens | ${baseline.cacheWriteTokens ?? "unknown"} | ${bm.cacheWriteTokens ?? "unknown"} | - |`, "", "> This compares equivalent runs. A saving claim is valid only when both samples are provider-visible and provider usage was recorded.", ""].join("\n");
   mkdirSync(join(root, "benchmarks", "token-savings"), { recursive: true });
-  writeFileSync(target.report, report, "utf8");
+  replaceFile(target.report, report, 0o644);
   return { path: target.report, savedInputTokens: savedInput, inputReduction: baseline.inputTokens ? savedInput / baseline.inputTokens : 0 };
 }

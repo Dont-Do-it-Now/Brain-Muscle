@@ -78,6 +78,21 @@ test("drainSpool은 원문 파일이 없어도 압축 통계를 보존하고 gai
   } finally { store.close(); }
 }));
 
+test("claimSpool은 오래된 깨진 spool 파일을 영구 방치하지 않고 삭제한다", () => withRoot((root) => {
+  const spoolDir = join(root, ".bm", "spool");
+  mkdirSync(spoolDir, { recursive: true });
+  const badName = "corrupt-old.json";
+  const badPath = join(spoolDir, badName);
+  writeFileSync(badPath, "{invalid-json", "utf8");
+  const old = new Date(Date.now() - 2 * 60 * 1000);
+  utimesSync(badPath, old, old);
+
+  const claimed = claimSpool(root, badName);
+  assert.equal(claimed, null);
+  assert.equal(existsSync(badPath), false);
+  assert.deepEqual(readdirSync(spoolDir), []);
+}));
+
 test("cleanRecovery는 보존 설정이 0이어도 오래된 고아 .tmp 파일을 회수한다", () => withRoot((root) => {
   const recoveryDir = join(root, ".bm", "recovery");
   mkdirSync(recoveryDir, { recursive: true });
@@ -104,14 +119,34 @@ test("redact는 추가 벤더 토큰과 URL 기본인증을 가린다", () => {
     "https://alice:supersecret@example.com/repo",
     "AIzaSyD1234567890123456789012345678901234",
     "glpat-12345678901234567890",
+    "github_pat_11ABCDEFG0123456789abcdef",
+    "ASIAIOSFODNN7EXAMPLE",
     "npm_123456789012345678901234567890123456",
   ].join("\n");
   const masked = redact(sample);
   assert.doesNotMatch(masked, /supersecret/);
   assert.doesNotMatch(masked, /AIzaSyD/);
   assert.doesNotMatch(masked, /glpat-/);
+  assert.doesNotMatch(masked, /github_pat_/);
+  assert.doesNotMatch(masked, /ASIAIOSFODNN7EXAMPLE/);
   assert.doesNotMatch(masked, /npm_12345/);
   assert.match(masked, /https:\/\/\[REDACTED\]@example\.com\/repo/);
+});
+
+test("tool-compressor는 여러 커밋에서 생략된 trailer 수를 정확히 합산한다", () => {
+  const gitLog = [
+    "commit aaaaaaa1111111",
+    "Signed-off-by: Alice <a@example.com>",
+    "Reviewed-by: Bob <b@example.com>",
+    "Acked-by: Carol <c@example.com>",
+    "Tested-by: Dave <d@example.com>",
+    "commit bbbbbbb2222222",
+    "Signed-off-by: Eve <e@example.com>",
+    "Reviewed-by: Frank <f@example.com>",
+  ].join("\n");
+  const res = compressToolOutput(gitLog, { command: "git log" });
+  assert.match(res.output, /2 repeated commit trailer lines omitted/);
+  assert.equal(res.omittedLines, 2);
 });
 
 test("tool-compressor는 lint/typecheck를 구분하고 오류 줄을 보존한다", () => {
@@ -193,11 +228,14 @@ test("continuous-goal은 기존 상태를 보존하고 무진행 누적 시 circ
   assert.equal(first.created, true);
   assert.equal(initContinuousGoal(root, { goal: "덮어쓰면 안됨" }).created, false);
   assert.equal(readContinuousGoalStatus(root).shouldContinue, true);
+  assert.equal(readContinuousGoalStatus(root).circuitBreaker.maxNoProgress, 5);
 
-  recordCycleOutcome(root, { madeProgress: false, notes: "1회 무진행" });
-  assert.equal(readContinuousGoalStatus(root).shouldContinue, true);
+  for (let i = 1; i <= 4; i += 1) {
+    recordCycleOutcome(root, { madeProgress: false, notes: `${i}회 무진행` });
+    assert.equal(readContinuousGoalStatus(root).shouldContinue, true);
+  }
 
-  const tripped = recordCycleOutcome(root, { madeProgress: false, notes: "2회 무진행" });
+  const tripped = recordCycleOutcome(root, { madeProgress: false, notes: "5회 무진행" });
   assert.equal(tripped.circuitBreakerTripped, true);
   assert.equal(tripped.state.status, "needs_user");
   assert.equal(readContinuousGoalStatus(root).shouldContinue, false);
@@ -212,6 +250,10 @@ test("writeConfig는 continuousGoal의 잘못된 주기 값과 음수를 거부�
   assert.throws(() => writeConfig({ continuousGoal: { externalResearchCycle: "invalid" } }, "project", root), /externalResearchCycle/);
   assert.throws(() => writeConfig({ continuousGoal: { maxCyclesPerRun: -1 } }, "project", root), /0 이상/);
   assert.throws(() => writeConfig({ continuousGoal: { circuitBreakerMaxNoProgress: -2 } }, "project", root), /0 이상/);
+  assert.throws(() => writeConfig({ guardrails: { max_attempts: -1 } }, "project", root), /0 이상/);
+  assert.throws(() => writeConfig({ guardrails: { max_parallel: -1 } }, "project", root), /0 이상/);
+  assert.throws(() => writeConfig({ guardrails: { max_runtime_minutes: Number.NaN } }, "project", root), /0 이상/);
+  assert.throws(() => writeConfig({ resume: { max_retries: -3 } }, "project", root), /0 이상/);
 }));
 
 test("evaluateStopHook은 continuousGoal 활성 시 자동 재진입을 반환하고 한도·pause에서 멈춘다", () => withRoot((root) => {
@@ -223,6 +265,13 @@ test("evaluateStopHook은 continuousGoal 활성 시 자동 재진입을 반환�
   const first = evaluateStopHook(root);
   assert.equal(first?.decision, "block");
   assert.match(first.reason, /1\/2/);
+  assert.match(first.reason, /pending_items가 비어 있어도 멈추지 마라/);
+  assert.doesNotMatch(first.reason, /circuit breaker로 안전하게 종료하라/);
+
+  // countBlock: false(AGY HANDOFF 등)는 stop_blocks를 소모하지 않는다.
+  const peek = evaluateStopHook(root, { countBlock: false });
+  assert.equal(peek?.decision, "block");
+  assert.equal(readContinuousGoalStatus(root).state.stop_blocks, 1);
 
   // 실제 진전을 기록하면 stop_blocks가 초기화되어 작업 중간에 끊기지 않는다.
   recordCycleOutcome(root, { madeProgress: true, notes: "진전 있음" });

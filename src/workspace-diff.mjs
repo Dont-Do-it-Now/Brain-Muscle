@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const TREE = /^[0-9a-f]{40,64}$/;
-const IGNORE = "node_modules/\n.venv/\n__pycache__/\ndist/\nbuild/\ntarget/\n";
+const IGNORE = "node_modules/\n.venv/\n__pycache__/\ndist/\nbuild/\ntarget/\n.next/\n.nuxt/\n.turbo/\n.pytest_cache/\n";
 
 function git(root, args, env = {}) {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")));

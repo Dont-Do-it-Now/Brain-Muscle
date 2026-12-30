@@ -82,6 +82,7 @@ function createFilterState() {
   return {
     gitNoise: 0,
     gitTrailers: 0,
+    gitTrailersOmitted: 0,
     testPassed: 0,
     testProgress: 0,
     packageNoise: 0,
@@ -110,7 +111,10 @@ function isGitTrailerNoise(line, state) {
   }
   if (GIT_TRAILER.test(trimmed)) {
     state.gitTrailers += 1;
-    if (state.gitTrailers > 2) return true;
+    if (state.gitTrailers > 2) {
+      state.gitTrailersOmitted += 1;
+      return true;
+    }
   }
   return false;
 }
@@ -182,7 +186,7 @@ const PROCESSOR_FILTERS = {
 function summaryLines(processor, state) {
   const notes = [];
   if (state.gitNoise > 0) notes.push(`[BM] git: ${state.gitNoise} hint/index/metadata lines omitted; diffs and errors preserved.`);
-  if (state.gitTrailers > 2) notes.push(`[BM] git: ${state.gitTrailers - 2} repeated commit trailer lines omitted.`);
+  if (state.gitTrailersOmitted > 0) notes.push(`[BM] git: ${state.gitTrailersOmitted} repeated commit trailer lines omitted.`);
   if (state.testPassed > 0 || state.testProgress > 0) {
     const parts = [];
     if (state.testPassed > 0) parts.push(`${state.testPassed} passed`);
@@ -236,7 +240,7 @@ function compactLines(input, processor, { intent = "", sessionFiles = [], filter
   }
 
   const notes = summaryLines(processor, state);
-  const omittedLines = state.gitNoise + Math.max(0, state.gitTrailers - 2) + state.testPassed + state.testProgress + state.packageNoise + state.lintNoise + state.typecheckNoise + state.directoryOmitted + state.lowRelevance + Math.max(0, state.duplicates - 2);
+  const omittedLines = state.gitNoise + state.gitTrailersOmitted + state.testPassed + state.testProgress + state.packageNoise + state.lintNoise + state.typecheckNoise + state.directoryOmitted + state.lowRelevance + state.duplicates;
   const text = notes.length ? `${output.join("\n")}\n${notes.join("\n")}` : output.join("\n");
   return { text, omittedLines, omittedByReason: state };
 }

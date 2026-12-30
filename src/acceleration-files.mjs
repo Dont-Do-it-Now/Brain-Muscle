@@ -2,7 +2,7 @@ import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, 
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-const IGNORED = new Set([".git", ".bm", ".omc", "node_modules", "dist", "build", "out", "target", ".cache", "coverage", "__pycache__", ".venv"]);
+const IGNORED = new Set([".git", ".bm", ".omc", "node_modules", "dist", "build", "out", "target", ".cache", "coverage", "__pycache__", ".venv", ".next", ".nuxt", ".turbo", ".pytest_cache"]);
 export const MAX_FILES = 20000;
 const MAX_SEARCH_BYTES = 8 * 1024 * 1024;
 

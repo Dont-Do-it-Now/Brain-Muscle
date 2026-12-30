@@ -28,13 +28,13 @@ export const DEFAULT_CONFIG = {
   continuousGoal: {
     enabled: false,
     stateDir: ".improvement",
-    maxCyclesPerRun: 3,
+    maxCyclesPerRun: 10,
     autoDiscoverNext: true,
     independentReview: true,
     externalResearchCycle: "when_exhausted",
     fallbackOnQuota: true,
     autoResumeOnQuotaReset: true,
-    circuitBreakerMaxNoProgress: 2,
+    circuitBreakerMaxNoProgress: 5,
   },
   context: {
     enabled: true,
@@ -190,6 +190,10 @@ export function writeConfig(value, scope = "project", root = projectRoot()) {
   nonNegative(value.contextOptimization?.storage?.retentionDays, "contextOptimization.storage.retentionDays");
   nonNegative(value.continuousGoal?.maxCyclesPerRun, "continuousGoal.maxCyclesPerRun");
   nonNegative(value.continuousGoal?.circuitBreakerMaxNoProgress, "continuousGoal.circuitBreakerMaxNoProgress");
+  nonNegative(value.guardrails?.max_attempts, "guardrails.max_attempts");
+  nonNegative(value.guardrails?.max_parallel, "guardrails.max_parallel");
+  nonNegative(value.guardrails?.max_runtime_minutes, "guardrails.max_runtime_minutes");
+  nonNegative(value.resume?.max_retries, "resume.max_retries");
   if (value.continuousGoal?.externalResearchCycle !== undefined && !["every_cycle", "every_3_cycles", "every_5_cycles", "when_exhausted"].includes(value.continuousGoal.externalResearchCycle)) {
     throw new Error("continuousGoal.externalResearchCycle 값이 올바르지 않습니다.");
   }
@@ -222,7 +226,7 @@ function parseValue(text, known) {
   if (text === "null") return null;
   if (typeof known === "string") return text;
   if (text === "true" || text === "false") return text === "true";
-  if (/^\d+$/.test(text) && known !== null) return Number(text);
+  if (/^-?\d+(?:\.\d+)?$/.test(text) && known !== null) return Number(text);
   if (/^[[{]/.test(text)) { try { return JSON.parse(text); } catch {} }
   return text;
 }

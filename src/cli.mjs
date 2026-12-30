@@ -10,7 +10,8 @@ const root = projectRoot();
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 function help(topic) {
   const details = {
-    setup: "  setup                 호스트 설치 상태를 확인하고 Skill 설치 계획을 표시\n  setup --apply         누락된 Skill만 설치\n  setup --remove        B&M이 관리한 Skill 제거",
+    setup: "  setup                 호스트 설치 상태를 확인하고 Skill 설치 계획을 표시\n  setup --apply         누락된 Skill만 설치\n  setup --update        구버전/수정된 Skill을 .bak 백업 후 갱신\n  setup --remove        B&M이 관리한 Skill 제거",
+    start: "  start                 현재 프로젝트 상태 기반 온보딩 체크리스트와 다음 명령 안내",
     config: "  config                TUI 설정 화면 열기\n  config --host <cli>   해당 CLI(claude|codex|agy)의 orchestrate 설정만 열기\n  config get [키]       현재 설정 출력\n  config set <키> <값>  설정 저장(배열·객체는 JSON으로 입력)\n                        범위: --global | --project | --provider <id> | --session <id> | --task <id>",
     resume: "  resume status         자동 재개 설정 확인\n  resume on|off         자동 재개 켜기/끄기",
     status: "  status                프로젝트, 라우팅, provider 상태를 JSON으로 출력",
@@ -22,28 +23,42 @@ function help(topic) {
     recover: "  recover sha256:<hash> 저장된 원문 복구",
     context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  gain [--days 30]      줄인 도구 출력 크기(--json 지원)\n  context restore <id>  저장된 문맥 복구\n  context trigram status|rebuild\n                        선택적 trigram 색인 상태·소급 색인\n  context gc            보존 기간이 지난 기록 정리\n  context doctor        문맥 저장소 진단",
     goal: "  goal status           지속 개선 상태(.improvement/STATE.json) 확인\n  goal init [--goal <목표>]\n                        지속 개선 상태 파일 초기화(기존 파일 보존)\n  goal pause|resume     Stop hook 자동 재진입 일시 중지/재개\n  goal wait             AGY 턴 한도 전에 새 턴으로 넘길 때 hook이 사용\n  goal record --progress true|false [--note <메모>]\n                        사이클 결과 기록 및 circuit breaker 갱신",
+    grill: "  grill init --goal <목표> [--profile quick|standard|deep] [--id <id>]\n                        근거 기반 그릴링 세션 초기화\n  grill status [--id <id>]\n                        모호도·차원별 점수·남은 라운드 확인\n  grill filter --input <json|-> [--id <id>]\n                        후보 질문 헛소리/YAGNI/중복/근거 필터링\n  grill record --input <json|-> [--id <id>]\n                        라운드 답변·결정·점수 기록(긴 텍스트는 .bm/recovery 저장)\n  grill context [--id <id>]\n                        누적 히스토리를 압축한 재주입 패킷과 절감 토큰 지표 출력\n  grill export [--id <id>] [--out <path>] [--compact]\n                        확정 스펙 마크다운 생성(docs/specs/grill-<id>.md)\n  grill list            저장된 그릴링 세션 목록\n  grill finish [--id <id>] [--status completed|aborted]",
     run: "  run codex [인자...]   Codex CLI 실행\n  run claude [인자...]  Claude CLI 실행",
     tui: "  tui                   대화형 TUI 실행",
     orchestrate: "  orchestrate create --goal <목표> [--brain <cli>] [--muscle <같은 cli>]\n                        CLI를 생략하면 orchestrator.brain/muscle.provider 설정 사용\n  orchestrate list      실행 목록\n  orchestrate execute|status|retry <id>\n  orchestrate recover   중단된 실행을 NEEDS_USER로 전환",
   };
   if (topic && details[topic]) return console.log(`Brain & Muscle\n\n사용법:\n${details[topic]}\n\n상세 도움말: bm help`);
-  console.log(`Brain & Muscle\n\n사용법: bm <명령> [옵션]\n\n명령:\n${Object.entries({
-    setup: "호스트 Skill 설치 준비",
-    config: "설정 조회·변경",
-    resume: "자동 재개 설정",
-    status: "전체 상태 JSON",
-    route: "라우팅 결과 JSON",
-    acceleration: "가속 capability·metrics",
-    doctor: "환경 진단",
-    handoff: "provider 핸드오프 계약",
-    compress: "stdin 문맥 축약",
-    recover: "축약 전 원문 복구",
-    context: "문맥 저장·검색·측정",
-    run: "provider CLI 실행",
-    tui: "대화형 화면 실행",
-    orchestrate: "Brain/Muscle 작업 조정",
-    goal: "지속 개선 상태 관리",
-  }).map(([name, description]) => `  ${name.padEnd(12)} ${description}`).join("\n")}\n\n예시:\n  bm status\n  bm context measure < input.txt\n  bm run codex \"작업 내용\"\n\n명령별 도움말: bm <명령> --help 또는 bm help <명령>`);
+  const groups = [
+    ["시작·진단", [
+      ["start", "신규 사용자 맞춤 온보딩 체크리스트"],
+      ["setup", "호스트 Skill 설치·업데이트·제거"],
+      ["doctor", "환경·설정·goal·grill 통합 진단"],
+      ["status", "전체 상태 JSON"],
+      ["route", "라우팅 결과 JSON"],
+    ]],
+    ["설계·실행", [
+      ["grill", "근거 기반 그릴링/인터뷰 및 스펙 압축"],
+      ["orchestrate", "Brain/Muscle 작업 조정"],
+      ["goal", "지속 개선(Stop hook) 상태 관리"],
+      ["handoff", "provider 핸드오프 계약"],
+      ["run", "provider CLI 실행"],
+    ]],
+    ["문맥·절감", [
+      ["gain", "줄인 도구 출력 크기 요약"],
+      ["context", "문맥 저장·검색·측정"],
+      ["compress", "stdin 문맥 축약"],
+      ["recover", "축약 전 원문 복구"],
+      ["acceleration", "가속 capability·metrics"],
+    ]],
+    ["설정·유지보수", [
+      ["config", "TUI/CLI 설정 조회·변경"],
+      ["resume", "자동 재개 설정"],
+      ["tui", "대화형 설정 화면 실행"],
+    ]],
+  ];
+  const body = groups.map(([title, items]) => `  [${title}]\n${items.map(([name, desc]) => `    ${name.padEnd(13)} ${desc}`).join("\n")}`).join("\n\n");
+  console.log(`Brain & Muscle\n\n사용법: bm <명령> [옵션]\n\n${body}\n\n예시:\n  bm start\n  bm grill init --goal "결제 웹훅 안정화"\n  bm context measure < input.txt\n\n명령별 도움말: bm <명령> --help 또는 bm help <명령>`);
 }
 function parseConfigScope(input) {
   const rest = []; let scope = "project";
@@ -90,9 +105,65 @@ async function main() {
     const { resume } = loadConfig(root); const { activeTaskCount } = await import("./state.mjs");
     return console.log(JSON.stringify({ enabled: resume.enabled, scope: resume.scope, active_tasks: activeTaskCount(root), automatic_submission: resume.enabled }, null, 2));
   }
+  if (command === "start") {
+    const [{ inspectSetup }, { detectProviders }, { readContinuousGoalStatus }, { listGrills }] = await Promise.all([
+      import("./setup.mjs"),
+      import("./providers.mjs"),
+      import("./continuous-goal.mjs"),
+      import("./grill.mjs"),
+    ]);
+    const providers = detectProviders();
+    const installed = providers.filter((p) => p.installed);
+    const setupPlan = inspectSetup({ providers: installed });
+    const goal = readContinuousGoalStatus(root);
+    const grills = listGrills(root);
+    const step1 = setupPlan.missingCount === 0 && setupPlan.outdatedCount === 0
+      ? "✓ 호스트 Skill 최신 설치 완료"
+      : setupPlan.missingCount > 0
+        ? `! 누락 Skill ${setupPlan.missingCount}개 -> bm setup --apply`
+        : `! 갱신 가능한 Skill ${setupPlan.outdatedCount}개 -> bm setup --update`;
+    const step2 = installed.length
+      ? `✓ 감지된 CLI: ${installed.map((p) => p.id).join(", ")}`
+      : "! 설치된 Codex/Claude/AGY CLI 없음 -> 먼저 CLI를 설치하세요";
+    const step3 = goal.circuitBreaker.tripped
+      ? "! goal 서킷 차단됨 -> bm goal resume"
+      : `· goal 상태: ${goal.state?.status || "미초기화"} (사이클 ${goal.state?.cycle ?? 0})`;
+    console.log(`Brain & Muscle 시작 체크리스트 (${root})\n`);
+    console.log(`1. ${step1}`);
+    console.log(`2. ${step2}`);
+    console.log(`3. ${step3}`);
+    console.log(`4. ${grills.length ? `· 최근 grill: ${grills[0].id} (모호도 ${grills[0].ambiguity})` : "· 설계 명확화가 필요하면 -> bm grill init --goal \"<목표>\""}`);
+    console.log(`\n빠른 실행:\n  bm doctor      환경·설정·세션 통합 진단\n  bm config      대화형 TUI 설정 열기 (? 단축키, r 기본값)\n  bm gain        줄인 도구 출력 크기 확인\n  /bm:grill      설계 전 근거 기반 질문·모호도 게이트\n  /bm:goal       지속적 자율 개선 루프`);
+    return;
+  }
   if (command === "doctor") {
-    const { detectProviders } = await import("./providers.mjs"); const providers = detectProviders(); console.log(`프로젝트: ${root}\n데이터: ${projectDir(root)}`);
-    for (const p of providers) console.log(`${p.id}: 설치=${p.installed ? "예" : "아니오"}, 인증 흔적=${p.authenticated === null ? "확인 필요" : p.authenticated ? "있음" : "없음"}, 연결=${p.connected === "unknown" ? "확인 필요" : p.connected ? "예" : "아니오"}, 실행 가능=${p.runnable === "unknown" ? "확인 필요" : p.runnable ? "예" : "아니오"}`);
+    const [{ detectProviders }, { readContinuousGoalStatus }, { listGrills }] = await Promise.all([
+      import("./providers.mjs"),
+      import("./continuous-goal.mjs"),
+      import("./grill.mjs"),
+    ]);
+    const config = loadConfig(root);
+    const broken = brokenConfigs(root);
+    const providers = detectProviders();
+    const goal = readContinuousGoalStatus(root);
+    const grills = listGrills(root);
+    console.log(`Brain & Muscle 진단`);
+    console.log(`- 프로젝트: ${root}`);
+    console.log(`- 데이터:   ${projectDir(root)}`);
+    console.log(`- 설정:     ${broken.length ? `경고 (${broken.length}개 손상)` : "정상"} · 언어=${config.language} · 모드=${config.mode}`);
+    console.log(`- 압축:     컨텍스트=${config.context?.enabled !== false ? "켜짐" : "꺼짐"} · 답변=${config.context?.conciseAnswers !== false ? config.context?.conciseStyle || "concise" : "꺼짐"}`);
+    console.log(`- goal:     ${goal.enabled ? "활성" : "비활성"} · 상태=${goal.state?.status || "미초기화"} · 사이클=${goal.state?.cycle ?? 0} · 서킷=${goal.circuitBreaker.streak}/${goal.circuitBreaker.maxNoProgress}${goal.circuitBreaker.tripped ? " (차단됨 -> bm goal resume)" : ""}`);
+    if (grills.length) {
+      const latest = grills[0];
+      console.log(`- grill:    최근 ${latest.id} (${latest.status}, R${latest.round}/${latest.maxRounds}, 모호도 ${latest.ambiguity})`);
+    } else {
+      console.log(`- grill:    세션 없음 (bm grill init --goal "<목표>")`);
+    }
+    console.log(`\nProviders:`);
+    for (const p of providers) {
+      const icon = p.installed ? (p.runnable === true ? "✓" : "!") : "·";
+      console.log(`  ${icon} ${p.id}: 설치=${p.installed ? "예" : "아니오"}, 인증 흔적=${p.authenticated === null ? "확인 필요" : p.authenticated ? "있음" : "없음"}, 연결=${p.connected === "unknown" ? "확인 필요" : p.connected ? "예" : "아니오"}, 실행 가능=${p.runnable === "unknown" ? "확인 필요" : p.runnable ? "예" : "아니오"}`);
+    }
     return;
   }
   if (command === "status") {
@@ -215,6 +286,34 @@ async function main() {
     }
     throw new Error("사용법: bm goal status | init [--goal <목표>] | pause | resume | record --progress true|false [--note <메모>]");
   }
+  if (command === "grill") {
+    const { buildGrillContext, exportGrillSpec, filterQuestions, finishGrill, initGrill, listGrills, loadGrillSession, readGrillStatus, recordGrillRound } = await import("./grill.mjs");
+    const action = args[0] || "status";
+    const id = value(args, "--id") || "";
+    const readJsonInput = (flag) => {
+      const target = value(args, flag);
+      if (!target) throw new Error(`${flag} <json파일|->가 필요합니다.`);
+      const raw = (target === "-" ? readFileSync(0, "utf8") : readFileSync(target, "utf8")).replace(/^\uFEFF/, "");
+      return JSON.parse(raw);
+    };
+    if (action === "init") return console.log(JSON.stringify(initGrill(root, { goal: value(args, "--goal") || "", profile: value(args, "--profile") || "standard", id }), null, 2));
+    if (action === "status") return console.log(JSON.stringify(readGrillStatus(root, id), null, 2));
+    if (action === "context") return console.log(JSON.stringify(buildGrillContext(root, { id }), null, 2));
+    if (action === "list") return console.log(JSON.stringify(listGrills(root), null, 2));
+    if (action === "filter") {
+      const { state } = loadGrillSession(root, id);
+      const payload = readJsonInput("--input");
+      const candidates = Array.isArray(payload) ? payload : (payload.questions || payload.candidates || []);
+      return console.log(JSON.stringify(filterQuestions(state, candidates, { yagniFilter: payload.yagniFilter !== false }), null, 2));
+    }
+    if (action === "record") {
+      const payload = readJsonInput("--input");
+      return console.log(JSON.stringify(recordGrillRound(root, payload, id), null, 2));
+    }
+    if (action === "export") return console.log(JSON.stringify(exportGrillSpec(root, { id, out: value(args, "--out") || "", compact: args.includes("--compact") }), null, 2));
+    if (action === "finish") return console.log(JSON.stringify(finishGrill(root, { id, status: value(args, "--status") || "completed" }), null, 2));
+    throw new Error("사용법: bm grill init|status|context|list|filter|record|export|finish");
+  }
   if (command === "tui") return (await import("./tui.mjs")).runTui();
   if (command === "orchestrate") {
     const { createOrchestration, executeOrchestration, getOrchestration, listOrchestrations, recoverOrchestrations, retryOrchestration, transitionOrchestration } = await import("./orchestrator.mjs");
@@ -249,7 +348,7 @@ async function main() {
     }
     throw new Error("사용법: bm orchestrate create --goal <목표> --brain codex | list | status <id> | recover | transition <id> <상태> | retry <id> | execute <id>");
   }
-  if (command === "setup") return (await import("./setup.mjs")).setup({ apply: args.includes("--apply"), remove: args.includes("--remove") });
+  if (command === "setup") return (await import("./setup.mjs")).setup({ apply: args.includes("--apply"), update: args.includes("--update"), remove: args.includes("--remove") });
   if (command === "run") {
     const agent = args.shift(); if (!agent || !["codex", "claude"].includes(agent)) throw new Error("사용법: bm run codex|claude [인자...]");
     const [{ beginTask, finishTask, newTaskId }, { providerInvocation, installedProvider }] = await Promise.all([import("./guardrails.mjs"), import("./adapters.mjs")]);
@@ -265,7 +364,34 @@ async function main() {
       child.on("error", (error) => { clearTimeout(timer); finishTask(taskId, "failed", 1, root); reject(error); });
     });
   }
-  throw new Error(`알 수 없는 명령: ${command}\n명령 목록은 bm help로 확인하세요.`);
+  const suggestion = suggestCommand(command);
+  const hint = suggestion ? `\n혹시 이 명령을 찾으셨나요? bm ${suggestion}` : "";
+  throw new Error(`알 수 없는 명령: ${command}${hint}\n명령 목록은 bm help로 확인하세요.`);
+}
+const KNOWN_COMMANDS = ["start", "setup", "config", "resume", "status", "route", "acceleration", "doctor", "handoff", "compress", "recover", "context", "gain", "goal", "grill", "run", "tui", "orchestrate", "help", "version"];
+function editDistance(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j += 1) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    for (let j = 1; j <= b.length; j += 1) {
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+  }
+  return dp[a.length][b.length];
+}
+function suggestCommand(input) {
+  const name = String(input || "").toLowerCase();
+  if (!name) return "";
+  let best = ""; let bestDist = 3;
+  for (const cmd of KNOWN_COMMANDS) {
+    const dist = editDistance(name, cmd);
+    if (dist < bestDist) { bestDist = dist; best = cmd; }
+  }
+  return best;
 }
 function value(input, name) { const index = input.indexOf(name); return index >= 0 ? input[index + 1] : undefined; }
 main().catch((error) => { console.error(`bm: ${error.message}`); process.exitCode = 1; });

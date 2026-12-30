@@ -113,20 +113,26 @@ export function evaluateStopHook(root = projectRoot(), payload = {}) {
   if (!state || ["needs_user", "paused", "stopped", "completed"].includes(state.status)) return null;
   const sessionId = payload.session_id || payload.sessionId || null;
   if (state.session_id && state.session_id !== sessionId) return null;
-  const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 2));
+  const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 5));
   if (Number(state.no_progress_streak || 0) >= maxNoProgress) return null;
-  const maxBlocks = Math.max(1, Number(cg.maxCyclesPerRun ?? 3));
+  const maxBlocks = Math.max(1, Number(cg.maxCyclesPerRun ?? 10));
   const usedBlocks = Number(state.stop_blocks || 0);
   if (usedBlocks >= maxBlocks) {
     replaceFile(path, `${JSON.stringify({ ...state, status: "paused", updated_at: now(), notes: `실행당 자동 재진입 한도(${maxBlocks}) 도달 — bm goal resume으로 재개` }, null, 2)}\n`);
     return null;
   }
-  const nextState = { ...state, session_id: sessionId, stop_blocks: usedBlocks + 1, updated_at: now() };
+  const countBlock = payload.countBlock !== false;
+  const nextBlocks = countBlock ? usedBlocks + 1 : usedBlocks;
+  const nextState = { ...state, session_id: sessionId, stop_blocks: nextBlocks, updated_at: now() };
   replaceFile(path, `${JSON.stringify(nextState, null, 2)}\n`);
   const nextCycle = Number(state.cycle || 0) + 1;
+  const needsDiscovery = !Array.isArray(state.pending_items) || state.pending_items.length === 0;
+  const discoveryHint = needsDiscovery
+    ? " 현재 pending_items가 비어 있어도 멈추지 마라. 외부 사례/GitHub 조사, 보안·성능·안정성 점검, 엣지케이스·회귀 테스트 확장, 코드 단순화 후보를 먼저 발굴해 바로 착수하라."
+    : "";
   return {
     decision: "block",
-    reason: `[BM Continuous Goal] 사이클 ${nextCycle} 즉시 실행 (${usedBlocks + 1}/${maxBlocks}). "다음 사이클 후보"만 적거나 "계속 진행할까요? / 원하시면 말씀해 주세요"라고 묻고 멈추지 마라. 지금 바로 .improvement/STATE.json·BACKLOG.md·NEXT.md의 다음 항목을 착수해 코드 수정·검토까지 수행하고 \`bm goal record --progress true|false --note "<요약>"\`으로 기록하라. 더 이상 실질적 개선이 없으면 \`--progress false\`로 기록해 circuit breaker로 안전하게 종료하라.`,
+    reason: `[BM Continuous Goal] 사이클 ${nextCycle} 즉시 실행 (${nextBlocks}/${maxBlocks}). "다음 사이클 후보"만 적거나 "계속 진행할까요? / 이어서 진행하시겠습니까?"라고 묻고 멈추지 마라.${discoveryHint} 지금 바로 코드 수정·검증·검토까지 수행하고 \`bm goal record --progress true --note "<요약>"\`으로 기록하라. 사용자 결정·권한 차단·토큰 한도처럼 진짜 진행 불가한 경우에만 \`--progress false\`를 기록하라.`,
   };
 }
 
@@ -136,7 +142,7 @@ export function readContinuousGoalStatus(root = projectRoot()) {
   const dir = resolveStateDir(root, config);
   const path = statePath(dir);
   const state = existsSync(path) ? readJson(path) : null;
-  const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 2));
+  const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 5));
   const streak = Number(state?.no_progress_streak || 0);
   const blocked = ["needs_user", "paused", "stopped"].includes(state?.status) || streak >= maxNoProgress;
   const researchCycle = ALLOWED_RESEARCH.has(cg.externalResearchCycle) ? cg.externalResearchCycle : "when_exhausted";
@@ -172,7 +178,7 @@ export function recordCycleOutcome(root = projectRoot(), { madeProgress = true, 
     ? [...new Set(pendingItems)]
     : (prev.pending_items || []).filter((item) => !mergedCompleted.includes(item));
   const streak = madeProgress ? 0 : Number(prev.no_progress_streak || 0) + 1;
-  const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 2));
+  const maxNoProgress = Math.max(1, Number(cg.circuitBreakerMaxNoProgress ?? 5));
   const tripped = streak >= maxNoProgress;
   const next = {
     ...prev,

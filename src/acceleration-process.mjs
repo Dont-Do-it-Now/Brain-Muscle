@@ -59,7 +59,8 @@ export function runCommand(command, { cwd, timeoutSec = 30, signal } = {}) {
     const stdout = collector(child.stdout); const stderr = collector(child.stderr);
     const stop = (reason) => { ended ||= reason; killTree(child); };
     const abort = () => stop("cancelled");
-    const timer = setTimeout(() => stop("timeout"), Math.max(1, timeoutSec) * 1000);
+    const safeTimeoutSec = Number.isFinite(Number(timeoutSec)) && Number(timeoutSec) > 0 ? Number(timeoutSec) : 30;
+    const timer = setTimeout(() => stop("timeout"), Math.max(1, safeTimeoutSec) * 1000);
     signal?.addEventListener("abort", abort, { once: true });
     const finish = (value) => { clearTimeout(timer); signal?.removeEventListener("abort", abort); done(value); };
     child.once("error", (error) => finish({ status: "failed", code: null, output: redact(error.message) }));

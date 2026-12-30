@@ -70,7 +70,8 @@ Agents tend to finish one round and ask "shall I continue?" Goal mode answers fo
 | Codex | 11 |
 | AGY | 20 |
 
-- **Knows when to stop.** Two cycles in a row without progress end the loop and hand control back to you. `bm goal pause` stops it at any time.
+- **Knows when to stop.** Five cycles in a row without progress end the loop and hand control back to you by default (`continuousGoal.circuitBreakerMaxNoProgress`, configurable). `bm goal pause` stops it at any time.
+- **No premature self-stop.** When `pending_items` is empty, BM prompts the agent to discover new work (research, reliability, tests, refactors) instead of quitting early.
 - **Stays in its lane.** Only the session that started the goal continues. Other sessions in the same project end normally.
 - **Gets past AGY's turn limit.** AGY allows 10 automatic continuations per turn, so BM opens a new turn before reaching it.
 - **Not blocked by servers or hung commands.** In AGY, unfinished background tasks no longer end the goal.
@@ -422,6 +423,28 @@ bm config set orchestrator.fallback '{"enabled":true,"brain":[],"muscle":[{"mode
 
 Execution is provider-aware and uses the verified CLI flags available in the local probe. The executor uses the configured write policy, the reviewer is read-only, and review is optional. A quota retry job is scheduled only when the provider supplies a reset timestamp; with `resume.enabled=true`, a live orchestrator waits for reset plus the configured grace and resumes the same run, while `bm orchestrate retry` remains the explicit path when resume is off. `agy` is detected as unsupported when its CLI is absent; it is never guessed or silently substituted. Model lists and quota exhaustion remain unknown until the provider exposes authoritative evidence.
 
+## Grill mode: grounded interviews without hallucinated questions
+
+`bm-grill` turns vague plans into concise, decision-ready specs while filtering out speculative or repetitive questions.
+
+```text
+/bm:grill Add webhook retry idempotency   # Claude Code
+/bm-grill Add webhook retry idempotency   # AGY; choose the bm-grill skill in Codex
+```
+
+CLI helpers:
+
+```sh
+bm grill init --goal "Task goal" --profile quick|standard|deep
+bm grill filter --input questions.json    # rejects ungrounded, YAGNI, or duplicate questions
+bm grill record --input round.json        # updates ambiguity score; stores long originals in .bm/recovery/
+bm grill context                          # compact re-injection packet with byte/token savings metrics
+bm grill export [--compact]               # writes docs/specs/grill-<id>.md
+```
+
+- **Weighted ambiguity gate:** `goal` (25%), `constraints` (20%), `success_criteria` (20%), `edge_cases` (20%), `non_goals` (15%). Stops when reaching the target (`<= 0.30` / `0.20` / `0.15`), `maxRounds`, or two low-delta rounds (`stalled`).
+- **Safe by default:** `export` blocks paths outside the project root and applies `redact()` to mask known secret patterns.
+
 ## Benchmark
 
 ```sh
@@ -440,7 +463,8 @@ Implemented locally:
 - recoverable context compression and SHA-256 restoration
 - Claude `PostToolUse` response generation
 - task attempts, parallel-task, and runtime guardrails
-- setup preview, create-only Skill installation, and safe removal
+- setup preview, create-only Skill installation (`bm setup --apply`), backed-up updates (`bm setup --update`), and safe removal
+- onboarding checklist (`bm start`), grouped help (`bm help`), integrated diagnostics (`bm doctor`), and typo suggestions
 
 Not claimed as complete:
 

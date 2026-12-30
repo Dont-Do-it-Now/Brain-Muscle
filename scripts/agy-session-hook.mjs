@@ -22,8 +22,9 @@ if (process.argv[2] === "stop") {
       const { evaluateStopHook, isGoalWaiting } = await import("../src/continuous-goal.mjs");
       const root = projectRoot(cwd);
       const busy = payload.fullyIdle === false;
-      const block = busy && isGoalWaiting(root) ? null : evaluateStopHook(root, { session_id: payload.conversationId });
-      if (block) output = { decision: "continue", reason: Number(payload.executionNum) >= HANDOFF_AT ? HANDOFF : busy ? `${block.reason} ${BUSY}` : block.reason };
+      const isHandoff = Number(payload.executionNum) >= HANDOFF_AT;
+      const block = busy && isGoalWaiting(root) ? null : evaluateStopHook(root, { session_id: payload.conversationId, countBlock: !isHandoff });
+      if (block) output = { decision: "continue", reason: isHandoff ? HANDOFF : busy ? `${block.reason} ${BUSY}` : block.reason };
     } catch {}
   }
   process.stdout.write(JSON.stringify(output));

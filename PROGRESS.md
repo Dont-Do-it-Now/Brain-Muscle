@@ -304,3 +304,47 @@
 - AGY 기본 모델을 Hydrogen Medium(구현)과 Neon Low(검토)로 바꿨다. 긴 prompt는 AGY에서도 stdin으로 넘긴다.
 - AGY에서 Carbon Low 단독보다 시간 −41%, 5시간 한도 −77%, 통과율 동일(과제 2종, 3회씩). 수치와 한계는 [RESULTS.md](benchmarks/RESULTS.md).
 - 미완료: Claude에서 새 방식의 반복 측정, Terminal-Bench, AGY·Codex의 swarm 실제 실행, Codex의 새 orchestrate 실제 실행.
+
+### 근거 기반·모호도 게이트 그릴링 `bm-grill` (2026-12-31)
+- 유사 프로젝트·스킬·프레임워크·기법 100개 조사 및 장단점 정리: [14_INTERVIEW_RESEARCH_100.md](docs/14_INTERVIEW_RESEARCH_100.md).
+- 기술 설계서: [15_GRILL_TECHNICAL_PLAN.md](docs/15_GRILL_TECHNICAL_PLAN.md).
+- 구현:
+  - `src/grill.mjs`: 5차원 가중 모호도 점수(`goal`, `constraints`, `success_criteria`, `edge_cases`, `non_goals`), 프로필(`quick`/`standard`/`deep`), 근거 검증·YAGNI/헛소리 필터(영문 단어 경계 오탐 방지 및 기존 `decisions` 허용)·중복 차단(`Jaccard >= 0.85`)·Low-impact Two-Way Door 자동 기본값, 연속 2회 저진전 `stalled` 서킷 브레이커, 마크다운 스펙 export(`docs/specs/grill-<id>.md`).
+  - `src/cli.mjs`: `bm grill init|status|list|filter|record|export|finish` 서브커맨드 추가(stdin/파일 UTF-8 BOM 제거 포함).
+  - `src/setup.mjs`, `user-skills/bm-grill/SKILL.md`, `user-commands/bm/grill.md`: Claude(`/bm:grill`) 및 Codex/AGY(`bm-grill`) 스킬 등록 및 미리보기 확인.
+- 검증: `node scripts/build.mjs` 통과, `node --test tests/grill.test.mjs` 8/8 통과, 전체 `npm test` 117/117 통과(`bm-grill` 보강 전 전체 suite 실행 기준).
+- 컨텍스트 압축·토큰 최적화 보강(2026-12-31):
+  - `recordGrillRound`에서 긴 `question`/`decision`/`evidence`/`nonGoals`/`openRisks`/`parkedIdeas`/`note`를 상한으로 정리하고 원문은 `.bm/recovery/`(`sha256:...`)에 저장.
+  - `buildGrillContext`(`bm grill context`) 추가: 전체 히스토리 대비 압축 패킷(핵심 결정·비목표·리스크·취약 차원·최근 1라운드, `[복구: ...]` 내부 참조 제거)과 bytes/추정 토큰 절감률 반환. 전역 `bm` 1라운드 실측: `905B → 467B`(**48.4%** 감소), 추정 토큰 `259 → 134`(**48.3%** 절감).
+  - `exportGrillSpec --compact` 지원.
+  - `bm setup --apply`로 `bm-grill/SKILL.md` 및 `claude/commands/bm/grill.md` 전역 설치 완료, 전역 `bm help grill` 확인.
+- `bm-goal` 조기 종료 근본 수정(2026-12-31):
+  - `src/config.mjs`, `src/continuous-goal.mjs`: 기본 `maxCyclesPerRun` `3 → 10`, `circuitBreakerMaxNoProgress` `2 → 5`.
+  - `evaluateStopHook` 문구에서 조기 종료 유도(`circuit breaker로 안전하게 종료하라`)를 제거하고, `pending_items`가 비었을 때 외부 조사·보안/성능/안정성 점검·엣지케이스/회귀 테스트 확장·리팩터링 후보를 발굴해 계속 진행하도록 지시.
+  - `user-skills/bm-goal/SKILL.md`, `user-commands/bm/goal.md` 및 전역 설치본(`~/.agents/skills/bm-goal/SKILL.md`, `~/.claude/commands/bm/goal.md`) 동기화 완료.
+  - 검증: `node --test tests/improvement-cycle.test.mjs` 14/14 통과, `node scripts/build.mjs` 통과.
+- 제품 전체 UX/UI 고도화(2026-12-31):
+  - `src/tui.mjs`: `continuousGoal` 설정 그룹(`enabled`, `maxCyclesPerRun`, `circuitBreakerMaxNoProgress`, `externalResearchCycle`) 추가, 미저장 변경 배지(`미저장 N개` 및 항목별 `•`), 검색 범위 확장(라벨·키·카테고리·설명).
+  - `src/cli.mjs`: `bm doctor` 체크리스트형 요약(설정 건전성, 컨텍스트/답변 압축, `goal` 상태 및 서킷 해제 명령, 최근 `grill` 세션, provider 아이콘 표시) 및 알 수 없는 명령 Levenshtein 오타 추천(`bm gril → bm grill`).
+  - 검증: `node scripts/build.mjs` 통과, `node --test tests/tui.test.mjs` 4/4 통과, `bm doctor` 및 `bm gril` 실제 출력 확인.
+- 제품 전체 UX/UI 전수 조사 및 추가 고도화(2026-12-31):
+  - 감사·계획 문서: [16_UX_AUDIT_AND_IMPROVEMENTS.md](docs/16_UX_AUDIT_AND_IMPROVEMENTS.md) (`UX-01`~`UX-07`).
+  - `src/setup.mjs`: `inspectSetup()` 상태 분류(`missing`/`up_to_date`/`outdated`) 및 `bm setup --update`(`.bak` 백업 후 안전 갱신).
+  - `src/tui.mjs`: `r` 키 개별 기본값 복원, `?` 키 단축키 도움말 토글, 비-TTY `runPromptTui` 기본값 표시 및 `language`/`continuousGoal.enabled` 추가.
+  - `src/cli.mjs`: `bm start` 상태 기반 온보딩 체크리스트, `bm help` 4개 그룹 정리(`[시작·진단]`, `[설계·실행]`, `[문맥·절감]`, `[설정·유지보수]`), `bm setup --update` 연동.
+  - `README.md`: `bm-goal` 기본값 설명을 `5회` 및 자동 발굴 규칙으로 현행화.
+  - 검증: `node scripts/build.mjs` 통과, `node --test tests/ux.test.mjs tests/tui.test.mjs tests/grill.test.mjs tests/improvement-cycle.test.mjs` **28/28 통과**, 실제 `bm help`/`bm start` 출력 확인.
+- 지속 개선 사이클 9~11(2026-12-31):
+  - 사이클 9(보안·안정성): `src/grill.mjs` `exportGrillSpec()` 프로젝트 외부 경로(path traversal) 차단 및 `recordGrillRound`/`exportGrillSpec`에 `redact()` 비밀값 마스킹 적용. `scripts/agy-session-hook.mjs` `HANDOFF` 판정 시 `stop_blocks` 비차감(`countBlock: false`) 수정.
+  - 사이클 10(리소스·안정성): `src/spool.mjs` `claimSpool()`이 `utimesSync` 이전 원본 `mtimeMs`를 측정하도록 수정하여 깨진 spool 파일이 영구 방치되던 버그 해결.
+  - 사이클 11(정확도): `src/tool-compressor.mjs` 다중 커밋 `git log`의 생략 trailer 누적(`gitTrailersOmitted`) 및 `duplicate` 생략 줄 수(`omittedLines`) 집계 버그 수정.
+  - 회귀 테스트 추가 및 통과: `tests/grill.test.mjs`, `tests/improvement-cycle.test.mjs` (15/15), `tests/read-hook.test.mjs` (합산 21/21).
+  - 사이클 12(가속 안정성·성능): `src/acceleration-process.mjs` `timeoutSec` NaN/0/음수 방어(기본 30초), `src/acceleration-files.mjs` `.next`/`.nuxt`/`.turbo`/`.pytest_cache` 무시 목록 추가 (`tests/acceleration-core.test.mjs` 2/2, `build.mjs` 통과).
+  - 사이클 13(전체 회귀 검증): **`npm test` 124/124 통과** (실패 0, 50.9s). `STATE.json` `cycle: 13`, `no_progress_streak: 0`.
+  - 사이클 14(보안·일관성): `src/workspace-diff.mjs` 빌드 캐시 제외 목록 통일(`.next`/`.nuxt`/`.turbo`/`.pytest_cache`), `src/handoff.mjs` 계약 필드 `redact()` 비밀 마스킹 적용 (`build.mjs` 및 `tests/smoke.test.mjs` 26/26 통과).
+  - 사이클 15(원자적 저장): `src/benchmark.mjs` 상태/보고서 저장을 `replaceFile()`로 전환 (`build.mjs` 통과).
+  - 사이클 16(설정 검증): `src/config.mjs` `guardrails.max_attempts`/`max_parallel`/`max_runtime_minutes`, `resume.max_retries` 음수·NaN 검증 추가 및 `parseValue()` 음수·소수 숫자 파싱 개선 (`tests/improvement-cycle.test.mjs` 16/16 통과).
+  - 사이클 17(보안): `src/redact.mjs`에 GitHub fine-grained PAT(`github_pat_`) 및 AWS 임시 키(`ASIA`) 마스킹 추가 (`build.mjs` 및 `tests/improvement-cycle.test.mjs` 16/16 통과).
+  - 사이클 18(문서·발견성): `README.md`에 `Grill mode` 섹션 및 `bm start`/`bm setup --update`/그룹형 `bm help`/`bm doctor`/오타 추천 안내 현행화.
+  - 사이클 19(호환성): `src/find-command.mjs` `env.PATH ?? env.Path ?? ""` 폴백 추가.
+  - 사이클 20(최종 검증): **`npm test` 124/124 통과** (실패 0, 51.5s). `STATE.json` `cycle: 20`, `no_progress_streak: 0`. AGY 실행 중 플러그인 복사본(`~/.gemini/config/plugins/brain-muscle/src/continuous-goal.mjs`)이 구버전임을 확인 — 다음 세션 전 `agy plugin install` 재설치 필요.

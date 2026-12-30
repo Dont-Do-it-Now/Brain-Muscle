@@ -35,6 +35,9 @@ export function claimSpool(root, name) {
   const dir = join(projectDir(root), "spool");
   const source = join(dir, name);
   const claimed = join(dir, `${name}.${process.pid}.claim`);
+  // utimesSync로 선점 시각을 갱신하기 전에 원본 나이를 측정해야 깨진 파일이 영원히 남지 않는다.
+  let originalAgeMs = 0;
+  try { originalAgeMs = Date.now() - statSync(source).mtimeMs; } catch {}
   try { renameSync(source, claimed); } catch { return null; }
   // 선점 직후 mtime을 갱신해야, 쓰인 지 5분이 지난 파일이 다른 프로세스에 의해 즉시 stale로 되돌려지지 않는다.
   try { const now = new Date(); utimesSync(claimed, now, now); } catch {}
@@ -43,7 +46,7 @@ export function claimSpool(root, name) {
   } catch {
     // 깨진 파일은 1분이 지났을 때만 버리고, 그렇지 않으면 되돌린다.
     try {
-      if (Date.now() - statSync(claimed).mtimeMs >= CORRUPT_MAX_AGE_MS) rmSync(claimed, { force: true });
+      if (originalAgeMs >= CORRUPT_MAX_AGE_MS) rmSync(claimed, { force: true });
       else renameSync(claimed, source);
     } catch {}
     return null;
