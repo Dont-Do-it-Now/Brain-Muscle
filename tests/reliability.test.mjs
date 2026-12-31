@@ -9,7 +9,7 @@ import { createAccelerationCore } from "../src/acceleration-core.mjs";
 import { clipUtf8 } from "../src/acceleration-files.mjs";
 import { runCommand, spawnTarget } from "../src/acceleration-process.mjs";
 import { eventsFromChild } from "../src/adapters.mjs";
-import { loadConfig, readScopedConfig, setKey, writeConfig } from "../src/config.mjs";
+import { DEFAULT_CONFIG, loadConfig, readScopedConfig, setKey, writeConfig } from "../src/config.mjs";
 import { ContextStore } from "../src/context-store.mjs";
 import { beginTask } from "../src/guardrails.mjs";
 import { redact } from "../src/redact.mjs";
@@ -146,9 +146,11 @@ test("보존 정리는 버려진 ACTIVE 세션을 지우고 고정 세션과 원
     const dead = store.createSession(); const pinned = store.createSession(); const live = store.createSession();
     store.pinSession(pinned); store.db.prepare("UPDATE sessions SET last_active_at = ? WHERE id IN (?, ?)").run(old, dead, pinned);
     const dir = join(root, ".bm", "recovery"); mkdirSync(dir, { recursive: true }); const file = join(dir, "a".repeat(64)); writeFileSync(file, "x"); utimesSync(file, new Date(old), new Date(old));
+    assert.equal(DEFAULT_CONFIG.contextOptimization.storage.recoveryRetentionDays, 7);
+    writeConfig({ contextOptimization: { storage: { recoveryRetentionDays: 0 } } }, "project", root);
     store.gc();
     assert.deepEqual(new Set(store.db.prepare("SELECT id FROM sessions").all().map((row) => row.id)), new Set([pinned, live]));
-    assert.ok(existsSync(file)); // 원문은 설정했을 때만 지운다.
+    assert.ok(existsSync(file)); // 0이면 원문을 지우지 않는다.
     writeConfig({ contextOptimization: { storage: { recoveryRetentionDays: 7 } } }, "project", root); store.gc(); assert.ok(!existsSync(file));
   } finally { store.close(); }
 }));

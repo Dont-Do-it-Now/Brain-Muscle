@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { replaceFile } from "./atomic.mjs";
 import { ensureDataDir, projectDir, projectRoot } from "./config.mjs";
+import { redact } from "./redact.mjs";
 import { compressToolOutput } from "./tool-compressor.mjs";
 
 export function measureCompression(input, options) {
@@ -20,8 +21,10 @@ export function measureCompression(input, options) {
   };
 }
 // 원문을 SHA-256 이름으로 한 번만 저장한다.
+// hook으로 들어오는 Bash·MCP 출력은 가려지지 않은 원문이므로 디스크에 쓰기 전에 비밀값을 가린다.
+// 해시는 저장한 내용 기준이라 recover의 무결성 검증과 맞는다.
 export function storeOriginal(input, root = projectRoot()) {
-  const data = Buffer.from(input, "utf8");
+  const data = Buffer.from(redact(input), "utf8");
   const hash = createHash("sha256").update(data).digest("hex");
   const path = join(ensureDataDir(root, "recovery"), hash);
   if (statSync(path, { throwIfNoEntry: false })?.size !== data.length) replaceFile(path, data);
