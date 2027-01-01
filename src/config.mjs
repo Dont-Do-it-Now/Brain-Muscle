@@ -130,8 +130,11 @@ function readJson(path) {
 }
 // PowerShell 5.1이 저장한 파일에는 BOM이 붙는다.
 function parseJson(text) {
-  const value = JSON.parse(text.replace(/^\uFEFF/, ""));
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return requireConfigObject(JSON.parse(text.replace(/^\uFEFF/, "")));
+}
+function requireConfigObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("설정은 JSON 객체여야 합니다.");
+  return value;
 }
 export function brokenConfigs(root = projectRoot()) {
   return ["global", "project"].map((scope) => configPath(scope, root)).filter((path) => {
@@ -177,6 +180,7 @@ export function configPath(scope, root = projectRoot()) {
 }
 export function readScopedConfig(scope, root = projectRoot()) { return readConfig(configPath(scope, root)); }
 export function writeConfig(value, scope = "project", root = projectRoot()) {
+  requireConfigObject(value);
   if (value.language !== undefined && !["auto", "ko", "en"].includes(value.language)) throw new Error("language는 auto, ko 또는 en이어야 합니다.");
   if (value.mode !== undefined && (!Number.isInteger(value.mode) || value.mode < 1 || value.mode > 5)) throw new Error("mode는 1부터 5까지의 정수여야 합니다.");
   if (value.resume?.scope !== undefined && !["task", "session"].includes(value.resume.scope)) throw new Error("resume.scope는 task 또는 session이어야 합니다.");
