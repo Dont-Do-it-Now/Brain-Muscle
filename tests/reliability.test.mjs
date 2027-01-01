@@ -259,3 +259,28 @@ test("단어 중간도 찾고, gain은 한 건이 좌우하는 합계를 알린�
   const gain = JSON.parse(bm(root, "gain", "--json").stdout); assert.equal(gain.total.events, 2); assert.equal(gain.total.original, 909000);
   assert.match(bm(root, "gain").stdout, /99%가 한 번의 실행/);
 }));
+
+test("recovery cleanup retains active and protected source originals", () => withRoot((root) => {
+  const store = new ContextStore(root);
+  try {
+    const dir = join(root, ".bm", "recovery");
+    mkdirSync(dir, { recursive: true });
+    const old = new Date("2020-01-01T00:00:00.000Z");
+    const active = store.createSession();
+    const completed = store.createSession();
+    const entries = [active, completed, completed].map((session, i) => {
+      const path = join(dir, String(i + 1).repeat(64));
+      writeFileSync(path, "original " + i);
+      utimesSync(path, old, old);
+      const source = store.index(session, "body " + i, { originalPath: path, maintain: false });
+      assert.ok(source.stored);
+      return { path, id: source.sourceId };
+    });
+    store.touchSession(completed, "COMPLETED");
+    store.db.prepare("UPDATE sources SET protected = 1 WHERE id = ?").run(entries[1].id);
+    store.cleanRecovery(7 * 86400000);
+    assert.ok(existsSync(entries[0].path), "active recovery file was deleted");
+    assert.ok(existsSync(entries[1].path), "protected source recovery file was deleted");
+    assert.ok(!existsSync(entries[2].path), "expired completed recovery file was retained");
+  } finally { store.close(); }
+}));

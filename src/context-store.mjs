@@ -327,7 +327,7 @@ export class ContextStore {
     const nowMs = Date.now();
     const orphanTmpAgeMs = 60 * 60 * 1000;
     const kept = maxAgeMs > 0
-      ? new Set(this.db.prepare(`SELECT x.original_path AS path FROM sources x JOIN sessions s ON s.id = x.session_id WHERE x.original_path IS NOT NULL AND (s.pinned = 1 OR s.status IN ${PROTECTED_STATUS})`).all().map((row) => row.path))
+      ? new Set(this.db.prepare(`SELECT x.original_path AS path FROM sources x JOIN sessions s ON s.id = x.session_id WHERE x.original_path IS NOT NULL AND (x.protected = 1 OR s.pinned = 1 OR s.status = 'ACTIVE' OR s.status IN ${PROTECTED_STATUS})`).all().map((row) => row.path))
       : null;
     for (const name of readdirSync(dir)) {
       const path = join(dir, name);
