@@ -317,7 +317,7 @@ This command reports provider capability, observed routing metrics, provider-vis
 
 - `context.compression.filters.search` (default `true`): groups `grep`/`rg`/`findstr`/`Select-String` and Grep tool output by file.
 - `lint` (`eslint`/`biome`/`ruff`/`flake8`/`oxlint`) and `typecheck` (`tsc`/`mypy`/`pyright`) filters strip progress/metadata noise while preserving errors, warnings, diagnostics, and summaries.
-- `context.dedupeReads` (default `true`): blocks a repeated Read of a range whose file metadata is unchanged (size, modification/change time, device and inode) once; the next identical Read passes. Missing or legacy identity metadata allows the read. This check does not read or hash the source file, so changes that leave every reported metadata field identical may still be indistinguishable.
+- `context.dedupeReads` (default `true`): blocks a repeated Read of a range whose file metadata is unchanged (size, modification/change time, device and inode) once; the next identical Read passes. The metadata uses lossless 64-bit file IDs and nanosecond timestamps; missing or legacy identity metadata allows the read. This check does not read or hash the source file, so changes that leave every reported metadata field identical may still be indistinguishable.
 - A blocked large code or Markdown file comes with a short symbol outline (comments excluded).
 - Recovery files under `.bm/recovery/` are written atomically; orphaned `.tmp` files older than 1 hour are automatically reclaimed during cleanup.
 - Hook events are spooled atomically to `.bm/spool/` using claim-then-commit semantics so failed DB writes do not drop records.

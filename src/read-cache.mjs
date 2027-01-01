@@ -17,18 +17,17 @@ export function checkRepeatRead(root, { sessionId, agentId, file, offset, limit,
   // Equal size and mtime alone do not identify unchanged content: editors,
   // restores and atomic replacements can preserve both. Use the metadata
   // already supplied by stat, without reading or hashing the source file.
-  const identity = {
-    mtimeMs: stat.mtimeMs, size: stat.size, ctimeMs: stat.ctimeMs,
-    dev: stat.dev, ino: stat.ino,
-  };
-  const complete = Number.isFinite(identity.mtimeMs) && Number.isFinite(identity.ctimeMs)
-    && Number.isSafeInteger(identity.size) && Number.isSafeInteger(identity.dev) && Number.isSafeInteger(identity.ino);
-  // Legacy, corrupt or incomplete records are cache misses, never a denial.
-  const denied = complete && last?.denied === false
-    && last.mtimeMs === identity.mtimeMs && last.size === identity.size
-    && last.ctimeMs === identity.ctimeMs && last.dev === identity.dev && last.ino === identity.ino;
+  // NTFS and other filesystems can report IDs outside Number's exact
+  // integer range. BigIntStats also retains nanosecond timestamps. Keep
+  // exact decimal strings in JSON instead of rounding them to Number.
+  const fields = ["mtimeNs", "ctimeNs", "size", "dev", "ino"];
+  const complete = fields.every((key) => typeof stat[key] === "bigint");
+  const identity = complete ? Object.fromEntries(fields.map((key) => [key, String(stat[key])])) : null;
+  // Numeric/legacy and incomplete records are cache misses, never a denial.
+  const denied = complete && last?.identityVersion === 2 && last.denied === false
+    && fields.every((key) => last.identity?.[key] === identity[key]);
   ensureDataDir(root, "state", "reads", hash(String(sessionId)));
-  replaceFile(path, JSON.stringify({ ...identity, denied }), 0o600);
+  replaceFile(path, JSON.stringify({ identityVersion: 2, identity, denied }), 0o600);
   return denied;
 }
 

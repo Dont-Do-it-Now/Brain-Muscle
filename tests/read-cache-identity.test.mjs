@@ -64,8 +64,13 @@ test("legacy read-cache entry without identity is treated as a safe cache miss",
   const base = join(root, ".bm", "state", "reads");
   const dir = join(base, readdirSync(base)[0]);
   const cached = join(dir, readdirSync(dir)[0]);
-  const old = JSON.parse(readFileSync(cached, "utf8"));
+  const old = statSync(file);
   writeFileSync(cached, JSON.stringify({ mtimeMs: old.mtimeMs, size: old.size, denied: false }));
+  assert.equal(read(root, file), null);
+  assert.equal(read(root, file), "deny");
+  // Cache from the intermediate number-based implementation is also a miss.
+  writeFileSync(cached, JSON.stringify({ mtimeMs: old.mtimeMs, ctimeMs: old.ctimeMs,
+    size: old.size, dev: old.dev, ino: old.ino, denied: false }));
   assert.equal(read(root, file), null);
   assert.equal(read(root, file), "deny");
 });
@@ -80,4 +85,54 @@ test("missing file identity metadata fails open rather than blocking a read", t 
     assert.equal(checkRepeatRead(root, request), false);
     assert.equal(checkRepeatRead(root, request), false);
   }
+});
+
+test("native hook retains lossless 64-bit file IDs and does not conflate neighboring IDs", t => {
+  const { root, file } = fixture(t);
+  const wrapper = join(root, "synthetic-stat.mjs");
+  // Simulate a filesystem that returns a 64-bit inode beyond the range of
+  // Number (e.g. NTFS). All other metadata comes from the real fixture file.
+  // Only this disposable child process's stat call is adapted.
+  writeFileSync(wrapper, `
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+const original = fs.statSync;
+fs.statSync = (name, options) => {
+  const stat = original(name, options);
+  if (typeof name === "string" && resolve(name) === resolve(process.env.BM_FIXTURE_TARGET)) {
+    const inode = BigInt(process.env.BM_FIXTURE_INODE);
+    stat.ino = options?.bigint ? inode : Number(inode);
+  }
+  return stat;
+};
+syncBuiltinESMExports();
+const hook = ${JSON.stringify(hook)};
+process.argv = [process.execPath, hook, "claude", "PreToolUse"];
+await import(pathToFileURL(hook).href);
+`);
+  const first = 9007199254740996n;
+  const next = first + 1n;
+  assert.equal(Number(first), Number(next), "fixture IDs must collide when rounded");
+  function readWithInode(inode) {
+    const result = spawnSync(process.execPath, [wrapper], {
+      cwd: root,
+      env: { ...process.env, BM_INTERNAL_RUN_ID: "", BM_FIXTURE_TARGET: file, BM_FIXTURE_INODE: String(inode) },
+      encoding: "utf8",
+      timeout: 10000,
+      input: JSON.stringify({ hook_event_name: "PreToolUse", session_id: "synthetic-64bit", tool_name: "Read", tool_input: { file_path: file } }),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput?.permissionDecision ?? null : null;
+  }
+  assert.equal(readWithInode(first), null);
+  assert.equal(readWithInode(first), "deny", "unchanged 64-bit identity should dedupe");
+  const base = join(root, ".bm", "state", "reads");
+  const cached = join(base, readdirSync(base)[0]);
+  const record = JSON.parse(readFileSync(join(cached, readdirSync(cached)[0]), "utf8"));
+  assert.equal(record.identity.ino, String(first));
+  assert.equal(readWithInode(first), null);
+  assert.equal(readWithInode(next), null, "adjacent 64-bit identity must not be blocked");
+  assert.equal(readWithInode(next), "deny");
 });

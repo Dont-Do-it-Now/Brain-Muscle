@@ -78,8 +78,9 @@ async function beforeRead(input) {
     : [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".pdf", ".ipynb"];
   const ext = extname(target.file).toLowerCase();
   let stat = null;
-  try { stat = statSync(target.file); } catch {}
-  const size = stat?.size || 0;
+  try { stat = statSync(target.file, { bigint: true }); } catch {}
+  // Size estimates may use a Number; cache identity must never round 64-bit IDs.
+  const size = Number(stat?.size ?? 0n);
   const hasRange = (target.offset !== null && target.offset !== undefined && Number(target.offset) > 0)
     || (target.limit !== null && target.limit !== undefined && Number(target.limit) > 0);
   const exceedsWholeFile = maxKiB > 0 && size > maxKiB * 1024 && !hasRange;
