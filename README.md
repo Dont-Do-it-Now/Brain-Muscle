@@ -343,6 +343,9 @@ The Claude hook does not open SQLite on every tool call. It leaves small records
 
 ```sh
 bm context session start --provider codex
+bm context session list --limit 20
+bm context session restore SESSION_ID
+bm context session restore SESSION_ID --seq 1
 some-command | bm context index SESSION_ID --kind tool-output --label build-log
 bm context search "error code" --session SESSION_ID
 bm context benchmark record sample --mode baseline --provider codex --source provider --provider-visible true --input 12000 --output 500
@@ -354,6 +357,8 @@ bm context stats
 bm context gc
 bm context doctor
 ```
+
+Session listing shows the newest 20 by default (maximum 100), including each session’s latest saved checkpoint sequence when available. Session restore prints the saved checkpoint JSON, either the latest retained checkpoint or a selected sequence. These commands read local context metadata and saved state; they do not resume a provider conversation, submit a model request, or extend checkpoint retention.
 
 By default, substring fallback scans `chunks` when FTS5 prefix search returns no hits. To accelerate substring search for queries of 3+ characters on large databases, opt in to the FTS5 trigram index:
 

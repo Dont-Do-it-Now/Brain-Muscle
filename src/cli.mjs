@@ -21,7 +21,7 @@ function help(topic) {
     handoff: "  handoff check --to <provider>\n                        핸드오프 가능 상태 확인\n  handoff create --to <provider> --goal \"<목표>\"\n                        핸드오프 계약 생성",
     compress: "  compress              stdin 내용을 축약하고 결과를 stdout으로 출력",
     recover: "  recover sha256:<hash> 저장된 원문 복구",
-    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  gain [--days 30]      줄인 도구 출력 크기(--json 지원)\n  context restore <id>  저장된 문맥 복구\n  context trigram status|rebuild\n                        선택적 trigram 색인 상태·소급 색인\n  context gc            보존 기간이 지난 기록 정리\n  context doctor        문맥 저장소 진단",
+    context: "  context measure       stdin 축약 전후 크기와 추정 토큰 절감량\n  context benchmark record <이름> --mode baseline|bm --input <토큰> [--source <종류>] [--provider-visible true|false]\n  context benchmark report <이름> [--task <설명>]\n  context session list [--limit N] 저장된 세션 확인\n  context session restore <id> [--seq N] 저장된 체크포인트 읽기\n  context stats         색인·세션 통계\n  context search <검색어> 색인 검색\n  gain [--days 30]      줄인 도구 출력 크기(--json 지원)\n  context restore <id>  저장된 문맥 복구\n  context trigram status|rebuild\n                        선택적 trigram 색인 상태·소급 색인\n  context gc            보존 기간이 지난 기록 정리\n  context doctor        문맥 저장소 진단",
     goal: "  goal status           지속 개선 상태(.improvement/STATE.json) 확인\n  goal init [--goal <목표>]\n                        지속 개선 상태 파일 초기화(기존 파일 보존)\n  goal pause|resume     Stop hook 자동 재진입 일시 중지/재개\n  goal wait             AGY 턴 한도 전에 새 턴으로 넘길 때 hook이 사용\n  goal record --progress true|false [--note <메모>]\n                        사이클 결과 기록 및 circuit breaker 갱신",
     grill: "  grill init --goal <목표> [--profile quick|standard|deep] [--id <id>]\n                        근거 기반 그릴링 세션 초기화\n  grill status [--id <id>]\n                        모호도·차원별 점수·남은 라운드 확인\n  grill filter --input <json|-> [--id <id>]\n                        후보 질문 헛소리/YAGNI/중복/근거 필터링\n  grill record --input <json|-> [--id <id>]\n                        라운드 답변·결정·점수 기록(긴 텍스트는 .bm/recovery 저장)\n  grill context [--id <id>]\n                        누적 히스토리를 압축한 재주입 패킷과 절감 토큰 지표 출력\n  grill export [--id <id>] [--out <path>] [--compact]\n                        확정 스펙 마크다운 생성(docs/specs/grill-<id>.md)\n  grill list            저장된 그릴링 세션 목록\n  grill finish [--id <id>] [--status completed|aborted]",
     run: "  run codex [인자...]   Codex CLI 실행\n  run claude [인자...]  Claude CLI 실행",
@@ -238,10 +238,18 @@ async function main() {
     try {
       if (action === "session") {
         const sub = args[1];
+        if (sub === "list") {
+          const limit = args.includes("--limit") ? Number(value(args, "--limit")) : 20;
+          return console.log(JSON.stringify(store.listSessions(limit), null, 2));
+        }
+        if (sub === "restore" && args[2] && !args[2].startsWith("--")) {
+          const seq = args.includes("--seq") ? Number(value(args, "--seq")) : null;
+          return console.log(JSON.stringify(store.restoreCheckpoint(args[2], seq), null, 2));
+        }
         if (sub === "start") return console.log(JSON.stringify({ session_id: store.createSession({ provider: value(args, "--provider") || process.env.BM_PROVIDER || "unknown", hostSessionId: value(args, "--host-session") }) }));
         if (sub === "end" && args[2]) { store.endSession(args[2]); return console.log(`세션 종료됨: ${args[2]}`); }
         if (sub === "checkpoint" && args[2]) { const seq = store.addCheckpoint(args[2], JSON.parse(readFileSync(0, "utf8").replace(/^\uFEFF/, ""))); return console.log(JSON.stringify({ session_id: args[2], seq })); }
-        throw new Error("사용법: bm context session start|end <id>|checkpoint <id>");
+        throw new Error("사용법: bm context session start|end <id>|checkpoint <id>|list [--limit N]|restore <id> [--seq N]");
       }
       if (action === "index" && args[1]) { const result = store.index(args[1], readFileSync(0, "utf8"), { kind: value(args, "--kind") || "tool-output", label: value(args, "--label") || "stdin" }); return console.log(JSON.stringify(result)); }
       if (action === "search" && args[1]) { const query = args.slice(1).filter((arg, index, list) => arg !== "--session" && (index === 0 || list[index - 1] !== "--session")).join(" "); return console.log(JSON.stringify(store.search(query, value(args, "--session")), null, 2)); }

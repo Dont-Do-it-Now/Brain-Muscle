@@ -153,6 +153,20 @@ export class ContextStore {
   touchSession(id, status = "ACTIVE") { this.db.prepare("UPDATE sessions SET status = ?, last_active_at = ? WHERE id = ?").run(status, now(), id); }
   endSession(id) { this.touchSession(id, "COMPLETED"); this.db.prepare("UPDATE sessions SET ended_at = ? WHERE id = ?").run(now(), id); this.gc(); }
   pinSession(id, pinned = true) { this.db.prepare("UPDATE sessions SET pinned = ?, status = CASE WHEN ? = 1 THEN 'PINNED' WHEN status = 'PINNED' THEN 'COMPLETED' ELSE status END WHERE id = ?").run(pinned ? 1 : 0, pinned ? 1 : 0, id); }
+  listSessions(limit = 20) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("session list limit must be 1–100");
+    return this.db.prepare(`SELECT id, provider, status, pinned, started_at, last_active_at, last_checkpoint_at,
+      (SELECT MAX(seq) FROM checkpoints WHERE session_id = sessions.id) AS latest_checkpoint_seq
+      FROM sessions ORDER BY last_active_at DESC, id ASC LIMIT ?`).all(limit);
+  }
+  restoreCheckpoint(sessionId, seq = null) {
+    if (seq !== null && (!Number.isSafeInteger(seq) || seq < 1)) throw new Error("checkpoint sequence must be a positive integer");
+    const row = seq === null
+      ? this.db.prepare("SELECT seq, created_at, state_json FROM checkpoints WHERE session_id = ? ORDER BY seq DESC LIMIT 1").get(sessionId)
+      : this.db.prepare("SELECT seq, created_at, state_json FROM checkpoints WHERE session_id = ? AND seq = ?").get(sessionId, seq);
+    if (!row) throw new Error("saved checkpoint not found");
+    return { session_id: sessionId, seq: row.seq, created_at: row.created_at, state: JSON.parse(row.state_json) };
+  }
   addCheckpoint(sessionId, state) {
     const max = Number(loadConfig(this.root).contextOptimization?.storage?.maxCheckpointsPerSession || 5);
     const seq = Number(this.db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM checkpoints WHERE session_id = ?").get(sessionId).seq);
