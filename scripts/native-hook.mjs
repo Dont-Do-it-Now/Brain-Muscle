@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { extname, join } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { loadConfig, projectDir, projectRoot } from "../src/config.mjs";
@@ -66,6 +66,10 @@ async function fileOutline(file) {
 async function beforeRead(input) {
   const target = extractReadTarget(input);
   if (!target) return null;
+  // Hosts can launch a hook outside the user's working directory. Resolve
+  // the tool's relative path against the event cwd, not the hook/plugin cwd
+  // or the project root (which may be above the working directory).
+  target.file = resolve(typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd(), target.file);
   const context = loadConfig(root).context || {};
   const maxKiB = context.enabled === false ? 0 : Math.max(0, Number(context.maxReadKiB) || 0);
   const maxLines = context.enabled === false ? 0 : Math.max(0, Number(context.maxReadLines) || 0);
