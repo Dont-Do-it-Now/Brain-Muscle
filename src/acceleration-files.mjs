@@ -72,7 +72,11 @@ export function readForSearch(path) {
 
 export function clipUtf8(text, maxBytes = 8800) {
   const value = String(text ?? "");
-  const marker = "\n[BM] output clipped";
+  maxBytes = Math.max(0, Math.floor(maxBytes));
+  const longMarker = "\n[BM] output clipped";
+  // For tiny per-item budgets the caller still has clipped=true. Do not
+  // spend more than the budget on the marker itself; retain a useful prefix.
+  const marker = maxBytes >= Buffer.byteLength(longMarker, "utf8") ? longMarker : "";
   const size = Buffer.byteLength(value, "utf8");
   if (size <= maxBytes) return { text: value, clipped: false, bytes: size };
   const budget = Math.max(0, maxBytes - Buffer.byteLength(marker, "utf8"));
