@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { redact } from "../src/redact.mjs";
+
+test("JSON secret strings with whitespace, punctuation and escaped quotes redact in full", () => {
+  const input = {
+    password: 'synthetic password ; } with "quoted" and \\slash',
+    token: "synthetic, token\nnext line",
+    api_key: "합성 비밀 값",
+    ordinary: "keep this text",
+    max_tokens: 500
+  };
+  const expected = { ...input, password: "[REDACTED]", token: "[REDACTED]", api_key: "[REDACTED]" };
+  const output = redact(JSON.stringify(input));
+  assert.deepEqual(JSON.parse(output), expected);
+  assert.equal(redact(output), output);
+});
+
+test("quoted configuration assignments preserve surrounding text and delimiters", () => {
+  const input = String.raw`API_KEY="synthetic first,second;third\" end" timeout=30
+password='synthetic first\' second } third' next=ok
+token="synthetic multiline
+second line"`;
+  const expected = `API_KEY="[REDACTED]" timeout=30
+password='[REDACTED]' next=ok
+token="[REDACTED]"`;
+  assert.equal(redact(input), expected);
+  assert.equal(redact(expected), expected);
+});
+
+test("ordinary text and established single-token matching remain unchanged", () => {
+  assert.equal(redact("max_tokens: 500\npassword rejected"), "max_tokens: 500\npassword rejected");
+  assert.equal(redact('{"token":"simple", "b":1}'), '{"token":"[REDACTED]", "b":1}');
+  assert.equal(redact("API_KEY=abc123\nnext=value"), "API_KEY=[REDACTED]\nnext=value");
+  assert.equal(redact('{"token":"", "b":1}'), '{"token":"", "b":1}');
+});
+
+test("quoted secrets stay redacted in real recovery files, context and both search indexes", async t => {
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ContextStore } = await import("../src/context-store.mjs");
+  const { storeOriginal, recover } = await import("../src/context.mjs");
+  const { DEFAULT_CONFIG, writeConfig } = await import("../src/config.mjs");
+  const root = mkdtempSync(join(tmpdir(), "bm-quoted-redaction-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeConfig({
+    ...DEFAULT_CONFIG,
+    contextOptimization: { ...DEFAULT_CONFIG.contextOptimization,
+      storage: { ...DEFAULT_CONFIG.contextOptimization.storage, minFreeDiskMiB: 1, trigramIndex: true } }
+  }, "project", root);
+  const text = JSON.stringify({ password: 'syntheticprivate marker tail "quoted"', ordinary: "retaineddiagnostic" });
+  const expected = JSON.stringify({ password: "[REDACTED]", ordinary: "retaineddiagnostic" });
+  const saved = storeOriginal(text, root);
+  assert.equal(readFileSync(saved.path, "utf8"), expected);
+  assert.equal(recover(saved.reference, root), expected);
+  const store = new ContextStore(root);
+  try {
+    store.ensureSession({ id: "synthetic-session" });
+    const indexed = store.index("synthetic-session", text, { label: 'token="syntheticprivate label"', maintain: false });
+    assert.equal(indexed.stored, true);
+    assert.equal(store.restore(indexed.sourceId), expected);
+    assert.equal(store.db.prepare("SELECT label FROM sources WHERE id = ?").get(indexed.sourceId).label, 'token="[REDACTED]"');
+    for (const table of ["chunks_fts", "chunks_fts_trigram"]) {
+      assert.equal(store.db.prepare(`SELECT text FROM ${table} WHERE source_id = ?`).get(indexed.sourceId).text, expected);
+    }
+    assert.equal(store.search("syntheticprivate", "synthetic-session").length, 0);
+    assert.equal(store.search("retaineddiagnostic", "synthetic-session").length, 1);
+  } finally { store.close(); }
+});
