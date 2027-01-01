@@ -14,9 +14,21 @@ export function checkRepeatRead(root, { sessionId, agentId, file, offset, limit,
   const path = join(dir, `${hash(JSON.stringify([agentId || "", resolve(file), offset ?? null, limit ?? null]))}.json`);
   let last = null;
   try { last = JSON.parse(readFileSync(path, "utf8")); } catch {}
-  const denied = last?.mtimeMs === stat.mtimeMs && last?.size === stat.size && !last.denied;
+  // Equal size and mtime alone do not identify unchanged content: editors,
+  // restores and atomic replacements can preserve both. Use the metadata
+  // already supplied by stat, without reading or hashing the source file.
+  const identity = {
+    mtimeMs: stat.mtimeMs, size: stat.size, ctimeMs: stat.ctimeMs,
+    dev: stat.dev, ino: stat.ino,
+  };
+  const complete = Number.isFinite(identity.mtimeMs) && Number.isFinite(identity.ctimeMs)
+    && Number.isSafeInteger(identity.size) && Number.isSafeInteger(identity.dev) && Number.isSafeInteger(identity.ino);
+  // Legacy, corrupt or incomplete records are cache misses, never a denial.
+  const denied = complete && last?.denied === false
+    && last.mtimeMs === identity.mtimeMs && last.size === identity.size
+    && last.ctimeMs === identity.ctimeMs && last.dev === identity.dev && last.ino === identity.ino;
   ensureDataDir(root, "state", "reads", hash(String(sessionId)));
-  replaceFile(path, JSON.stringify({ mtimeMs: stat.mtimeMs, size: stat.size, denied }), 0o600);
+  replaceFile(path, JSON.stringify({ ...identity, denied }), 0o600);
   return denied;
 }
 
