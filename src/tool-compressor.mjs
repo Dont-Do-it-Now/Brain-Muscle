@@ -75,7 +75,17 @@ export function detectCommandProcessor(command = "") {
 }
 
 function normalizeLine(line) {
-  return line.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r/g, "").replace(/[ \t]+$/g, "");
+  // Most log lines contain none of these characters. Avoid scanning them with
+  // three replacement regexes while retaining the exact normalization order.
+  if (line.includes("\u001b[")) line = line.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
+  if (line.includes("\r")) line = line.replace(/\r/g, "");
+  let end = line.length;
+  while (end > 0) {
+    const ch = line.charCodeAt(end - 1);
+    if (ch !== 32 && ch !== 9) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
 }
 
 function createFilterState() {

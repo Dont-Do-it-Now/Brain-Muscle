@@ -212,3 +212,10 @@ test("답변 압축 세션 훅 3종은 언어·스타일·사용자 지정 문�
     assert.equal(runSession(claudeSessionHook, { session_id: "c3" }), null);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("normalization preserves non-CSI escapes and meaningful whitespace while removing log noise", () => {
+  const input = "\uFEFFplain line\r\n\u001b[32mcolored\u001b[0m \t\nembedded\rcarriage\nline \u2028\n\u001b]not-csi\n\u001bXpartial escape\n    indented\t \n";
+  const result = compressToolOutput(input, { command: "node test.js" });
+  assert.equal(result.changed, true);
+  assert.equal(result.output, "plain line\ncolored\nembeddedcarriage\nline \u2028\n\u001b]not-csi\n\u001bXpartial escape\n    indented\n");
+});
