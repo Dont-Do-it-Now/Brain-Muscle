@@ -234,22 +234,25 @@ export class ContextStore {
   }
   // 기존 chunks 중 아직 trigram 색인에 없는 행을 소급 추가한다.
   backfillTrigram() {
-    this.ensureTrigramIndex();
-    const missing = this.db.prepare(`
-      SELECT c.source_id, c.ordinal, c.text
-      FROM chunks c
-      WHERE NOT EXISTS (
-        SELECT 1 FROM chunks_fts_trigram t
-        WHERE t.source_id = c.source_id AND t.ordinal = c.ordinal
-      )
-    `).all();
-    if (!missing.length) return 0;
-    const insert = this.db.prepare("INSERT INTO chunks_fts_trigram (text, source_id, ordinal) VALUES (?, ?, ?)");
-    const tx = this.db.transaction(() => {
-      for (const row of missing) insert.run(row.text, row.source_id, row.ordinal);
-    });
-    tx();
-    return missing.length;
+    // Select and insert under one writer lock: simultaneous rebuilds must
+    // not both choose the same missing rows. FTS source_id and ordinal are
+    // unindexed, so a correlated lookup scans the virtual table repeatedly.
+    // Compute the key difference once, then look up bodies through chunks'
+    // unique (source_id, ordinal) index without materializing text in JS.
+    return this.db.transaction(() => {
+      this.ensureTrigramIndex();
+      return this.db.prepare(`
+        WITH missing AS (
+          SELECT source_id, ordinal FROM chunks
+          EXCEPT
+          SELECT source_id, CAST(ordinal AS NUMERIC) FROM chunks_fts_trigram
+          WHERE CAST(ordinal AS NUMERIC) = ordinal
+        )
+        INSERT INTO chunks_fts_trigram (text, source_id, ordinal)
+        SELECT c.text, c.source_id, c.ordinal FROM missing m
+        JOIN chunks c ON c.source_id = m.source_id AND c.ordinal = m.ordinal
+      `).run().changes;
+    }).immediate();
   }
   index(sessionId, text, { kind = "tool-output", label = "stdin", originalPath = null, maintain = true } = {}) {
     const config = loadConfig(this.root); const limit = Number(config.contextOptimization?.storage?.maxSourceMiB || 16) * 1024 * 1024;
