@@ -49,8 +49,8 @@ test("quoted secrets stay redacted in real recovery files, context and both sear
     contextOptimization: { ...DEFAULT_CONFIG.contextOptimization,
       storage: { ...DEFAULT_CONFIG.contextOptimization.storage, minFreeDiskMiB: 1, trigramIndex: true } }
   }, "project", root);
-  const text = JSON.stringify({ password: 'syntheticprivate marker tail "quoted"', ordinary: "retaineddiagnostic" });
-  const expected = JSON.stringify({ password: "[REDACTED]", ordinary: "retaineddiagnostic" });
+  const text = JSON.stringify({ password: 'syntheticprivate marker tail "quoted"', Authorization: "Basic SYNTHETICprivateHeader==", ordinary: "retaineddiagnostic" });
+  const expected = JSON.stringify({ password: "[REDACTED]", Authorization: "Basic [REDACTED]", ordinary: "retaineddiagnostic" });
   const saved = storeOriginal(text, root);
   assert.equal(readFileSync(saved.path, "utf8"), expected);
   assert.equal(recover(saved.reference, root), expected);
@@ -65,6 +65,45 @@ test("quoted secrets stay redacted in real recovery files, context and both sear
       assert.equal(store.db.prepare(`SELECT text FROM ${table} WHERE source_id = ?`).get(indexed.sourceId).text, expected);
     }
     assert.equal(store.search("syntheticprivate", "synthetic-session").length, 0);
+    assert.equal(store.search("SYNTHETICprivateHeader", "synthetic-session").length, 0);
     assert.equal(store.search("retaineddiagnostic", "synthetic-session").length, 1);
   } finally { store.close(); }
+});
+
+test("explicit JSON Basic and short Bearer authorization headers redact in full", () => {
+  const input = JSON.stringify({
+    Authorization: "Basic SYNTHETICdGVzdA==", "Proxy-Authorization": "Bearer short-fixture",
+    ordinary: "Basic information", "X-Authorization": "Basic public information"
+  });
+  const expected = JSON.stringify({
+    Authorization: "Basic [REDACTED]", "Proxy-Authorization": "Bearer [REDACTED]",
+    ordinary: "Basic information", "X-Authorization": "Basic public information"
+  });
+  assert.equal(redact(input), expected);
+  assert.equal(redact(expected), expected);
+  assert.doesNotThrow(() => JSON.parse(redact(input)));
+});
+
+test("raw authorization headers preserve scheme and shell delimiters", () => {
+  const input = "> AUTHORIZATION: basic SYNTHETICabc==\n-H 'Proxy-Authorization: Basic SYNTHETICdef='\nAuthorization: Bearer x\nBasic information should remain";
+  const expected = "> AUTHORIZATION: basic [REDACTED]\n-H 'Proxy-Authorization: Basic [REDACTED]'\nAuthorization: Bearer [REDACTED]\nBasic information should remain";
+  assert.equal(redact(input), expected);
+  assert.equal(redact(expected), expected);
+});
+
+test("common explicit connection-URI credentials redact while endpoints remain intact", () => {
+  for (const uri of [
+    "postgresql://fixture:synthetic%40value@localhost:5432/db",
+    "mysql://fixture:dummy@localhost/db",
+    "redis://fixture:dummy@localhost:6379",
+    "mongodb+srv://fixture:dummy@localhost/db",
+    "amqps://fixture:dummy@localhost/vhost",
+    "https://fixture:dummy@localhost/example"
+  ]) {
+    const expected = uri.replace(/fixture:[^@]+@/, "[REDACTED]@");
+    assert.equal(redact(uri), expected);
+    assert.equal(redact(expected), expected);
+  }
+  assert.equal(redact("https://localhost:443/foo"), "https://localhost:443/foo");
+  assert.equal(redact("postgresql://localhost:5432/db"), "postgresql://localhost:5432/db");
 });
