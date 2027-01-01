@@ -265,7 +265,24 @@ export class ContextStore {
     const insertChunk = this.db.prepare("INSERT INTO chunks (source_id, ordinal, text, byte_size, checksum) VALUES (?, ?, ?, ?, ?)");
     const insertFts = this.db.prepare("INSERT INTO chunks_fts (text, source_id, ordinal) VALUES (?, ?, ?)");
     const insertTrigram = useTrigram ? this.db.prepare("INSERT INTO chunks_fts_trigram (text, source_id, ordinal) VALUES (?, ?, ?)") : null;
-    const tx = this.db.transaction(() => { insertSource.run(sourceId, sessionId, kind, label ? redact(label) : null, "sha256:" + hash(text), size, timestamp, timestamp, originalPath); let ordinal = 0; for (let i = 0; i < redacted.length; i += chunkSize) { const part = redacted.slice(i, i + chunkSize); insertChunk.run(sourceId, ordinal, part, bytes(part), "sha256:" + hash(part)); insertFts.run(part, sourceId, ordinal); if (insertTrigram) insertTrigram.run(part, sourceId, ordinal); ordinal += 1; } });
+    const tx = this.db.transaction(() => {
+      insertSource.run(sourceId, sessionId, kind, label ? redact(label) : null, "sha256:" + hash(text), size, timestamp, timestamp, originalPath);
+      let ordinal = 0;
+      for (let i = 0; i < redacted.length;) {
+        let end = Math.min(i + chunkSize, redacted.length);
+        // SQLite encodes each chunk separately. A UTF-16 surrogate pair
+        // split across chunks would be replaced by two invalid characters.
+        if (end < redacted.length &&
+            redacted.charCodeAt(end - 1) >= 0xD800 && redacted.charCodeAt(end - 1) <= 0xDBFF &&
+            redacted.charCodeAt(end) >= 0xDC00 && redacted.charCodeAt(end) <= 0xDFFF) end--;
+        const part = redacted.slice(i, end);
+        insertChunk.run(sourceId, ordinal, part, bytes(part), "sha256:" + hash(part));
+        insertFts.run(part, sourceId, ordinal);
+        if (insertTrigram) insertTrigram.run(part, sourceId, ordinal);
+        ordinal += 1;
+        i = end;
+      }
+    });
     tx(); this.touchSession(sessionId); if (maintain) this.gc();
     return { stored: true, handle: `bm://${safeProject(this.root)}/${sessionId}/${sourceId}#0`, sourceId, bytes: size };
   }
