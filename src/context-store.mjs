@@ -169,11 +169,17 @@ export class ContextStore {
   }
   addCheckpoint(sessionId, state) {
     const max = Number(loadConfig(this.root).contextOptimization?.storage?.maxCheckpointsPerSession || 5);
-    const seq = Number(this.db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM checkpoints WHERE session_id = ?").get(sessionId).seq);
-    this.db.prepare("INSERT INTO checkpoints (session_id, seq, state_json, created_at) VALUES (?, ?, ?, ?)").run(sessionId, seq, JSON.stringify(state), now());
-    this.db.prepare("DELETE FROM checkpoints WHERE session_id = ? AND seq <= (SELECT COALESCE(MAX(seq), 0) - ? FROM checkpoints WHERE session_id = ?)").run(sessionId, max, sessionId);
-    this.db.prepare("UPDATE sessions SET last_checkpoint_at = ?, last_active_at = ? WHERE id = ?").run(now(), now(), sessionId);
-    return seq;
+    const stateJson = JSON.stringify(state);
+    // Serialize writers before choosing the sequence. A failed prune or metadata
+    // update must not leave a new checkpoint committed or discard older recovery.
+    return this.db.transaction(() => {
+      const seq = Number(this.db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM checkpoints WHERE session_id = ?").get(sessionId).seq);
+      const timestamp = now();
+      this.db.prepare("INSERT INTO checkpoints (session_id, seq, state_json, created_at) VALUES (?, ?, ?, ?)").run(sessionId, seq, stateJson, timestamp);
+      this.db.prepare("DELETE FROM checkpoints WHERE session_id = ? AND seq <= (SELECT COALESCE(MAX(seq), 0) - ? FROM checkpoints WHERE session_id = ?)").run(sessionId, max, sessionId);
+      this.db.prepare("UPDATE sessions SET last_checkpoint_at = ?, last_active_at = ? WHERE id = ?").run(timestamp, timestamp, sessionId);
+      return seq;
+    }).immediate();
   }
   createRun({ id, goal, brain, muscle, status = "QUEUED", attempt = 0 }) {
     const timestamp = now();
