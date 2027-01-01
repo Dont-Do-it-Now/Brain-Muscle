@@ -34,8 +34,21 @@ function matcher(query) {
 
 function matchingLines(text, test) {
   const found = [];
-  const lines = text.split(/\r?\n/);
-  for (let index = 0; index < lines.length && found.length < 10; index += 1) if (test(lines[index])) found.push(`${index + 1}: ${lines[index].trim().slice(0, 200)}`);
+  // Stop once the fixed preview count is reached instead of splitting the
+  // entire file. Retain split(/\r?\n/) semantics, including a trailing
+  // empty line and standalone CR characters.
+  let start = 0;
+  let lineNumber = 1;
+  while (start <= text.length && found.length < 10) {
+    const newline = text.indexOf("\n", start);
+    const end = newline < 0 ? text.length : newline;
+    const lineEnd = newline >= 0 && end > start && text[end - 1] === "\r" ? end - 1 : end;
+    const line = text.slice(start, lineEnd);
+    if (test(line)) found.push(`${lineNumber}: ${line.trim().slice(0, 200)}`);
+    if (newline < 0) break;
+    start = newline + 1;
+    lineNumber += 1;
+  }
   return found.join("\n") || "(여러 줄에 걸친 일치: read_slices로 확인)";
 }
 
