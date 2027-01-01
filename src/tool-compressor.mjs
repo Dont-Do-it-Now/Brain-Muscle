@@ -234,6 +234,7 @@ function compactLines(input, processor, { intent = "", sessionFiles = [], filter
   let blankCount = 0;
   let inCode = false;
   const intentTerms = String(intent).toLowerCase().split(/\s+/).filter((term) => term.length > 2);
+  const useRelevance = intentTerms.length > 0 && sessionFiles.length > 0;
   const filterOptions = { maxDirectoryEntries };
 
   for (const raw of lines) {
@@ -249,9 +250,12 @@ function compactLines(input, processor, { intent = "", sessionFiles = [], filter
     if (processor === "git" && activeFilter && isGitTrailerNoise(line, state)) continue;
     if (activeFilter && processor !== "git" && activeFilter(line, state, filterOptions)) continue;
 
-    if (intentTerms.length && intentTerms.every((term) => !line.toLowerCase().includes(term)) && sessionFiles.length && sessionFiles.every((file) => !line.includes(file))) {
-      state.lowRelevance += 1;
-      continue;
+    if (useRelevance) {
+      const lower = line.toLowerCase();
+      if (intentTerms.every((term) => !lower.includes(term)) && sessionFiles.every((file) => !line.includes(file))) {
+        state.lowRelevance += 1;
+        continue;
+      }
     }
     if (line === previous) {
       duplicateCount += 1;
@@ -268,28 +272,57 @@ function compactLines(input, processor, { intent = "", sessionFiles = [], filter
   return { text, omittedLines, omittedByReason: state };
 }
 
+// Avoid creating half of a surrogate pair at a UTF-16 budget boundary.
+function splitsSurrogate(value, index) {
+  return index > 0 && index < value.length &&
+    value.charCodeAt(index - 1) >= 0xD800 && value.charCodeAt(index - 1) <= 0xDBFF &&
+    value.charCodeAt(index) >= 0xDC00 && value.charCodeAt(index) <= 0xDFFF;
+}
+function safePrefix(value, count) {
+  let end = Math.max(0, Math.min(count, value.length));
+  if (splitsSurrogate(value, end)) end--;
+  return value.slice(0, end);
+}
+function safeSuffix(value, count) {
+  let start = Math.max(0, value.length - count);
+  if (splitsSurrogate(value, start)) start++;
+  return value.slice(start);
+}
+
 function boundedOutput(value, maxChars) {
   if (!Number.isInteger(maxChars) || maxChars < 500 || value.length <= maxChars) return value;
-  // 잘려 나가는 가운데 구간의 error/warning 줄은 예산의 1/3까지 살린다.
-  const rescueLimit = Math.floor(maxChars / 3);
-  const end = value.length - Math.floor(maxChars * 0.25);
-  let rescued = "";
-  let start = Math.floor(maxChars * 0.4);
-  if (start > 0 && value[start - 1] !== "\n") {
-    const prevNewline = value.lastIndexOf("\n", start - 1);
-    start = prevNewline === -1 ? Math.floor(maxChars * 0.4) : prevNewline + 1;
-  }
-  while (start < end && rescued.length < rescueLimit) {
+  const marker = "\n[BM] output clipped; use the recovery handle or context search for omitted content.\n";
+  const rescueMarker = "\n[BM] ...\n";
+  const contentBudget = maxChars - marker.length;
+  const rescueLimit = Math.floor((contentBudget - rescueMarker.length) / 3);
+  const end = value.length - Math.floor(contentBudget * 0.25);
+  const rescued = [];
+  let rescuedLength = 0;
+  let start = Math.floor(contentBudget * 0.4);
+  if (start > 0 && value[start - 1] !== "\n") start = value.lastIndexOf("\n", start - 1) + 1;
+  while (start < end && rescuedLength < rescueLimit) {
     const newline = value.indexOf("\n", start);
     const lineEnd = newline === -1 ? end : Math.min(newline, end);
-    const line = value.slice(start, lineEnd);
-    if (protectedLine(line)) rescued += (rescued ? "\n" : "") + line.slice(0, 300);
+    // Include one lookahead code unit so the safe boundary can see a pair.
+    const line = safePrefix(value.slice(start, lineEnd + 1), lineEnd - start);
+    if (protectedLine(line)) {
+      const separator = rescued.length ? 1 : 0;
+      const snippet = safePrefix(line, Math.min(300, rescueLimit - rescuedLength - separator));
+      if (snippet) {
+        rescued.push({ text: snippet, start, end: start + snippet.length });
+        rescuedLength += snippet.length + separator;
+      }
+    }
     start = lineEnd + 1;
   }
-  rescued = rescued.slice(0, rescueLimit);
-  const budget = maxChars - rescued.length;
-  const head = Math.floor(budget * 0.65); const tail = budget - head;
-  return `${value.slice(0, head)}\n[BM] output clipped; use the recovery handle or context search for omitted content.\n${rescued ? `${rescued}\n[BM] ...\n` : ""}${value.slice(-tail)}`;
+  const rescuePart = rescued.length ? rescued.map(part => part.text).join("\n") + rescueMarker : "";
+  const budget = contentBudget - rescuePart.length;
+  const head = Math.floor(budget * 0.65);
+  // Rescued spans are disjoint from both ends. Otherwise duplicated multi-byte
+  // warning text can make an ostensibly smaller output larger than its input.
+  const headCount = rescued.length ? Math.min(head, rescued[0].start) : head;
+  const tailCount = rescued.length ? Math.min(budget - head, value.length - rescued[rescued.length - 1].end) : budget - head;
+  return safePrefix(value, headCount) + marker + rescuePart + safeSuffix(value, tailCount);
 }
 
 export function compressToolOutput(input, { command = "", maxChars = 8800, protectedInput = false, intent = "", sessionFiles = [], filters = {}, maxDirectoryEntries = DEFAULT_DIRECTORY_LIMIT } = {}) {
@@ -298,9 +331,18 @@ export function compressToolOutput(input, { command = "", maxChars = 8800, prote
   }
   const processor = detectCommandProcessor(command);
   const grouped = processor === "search" && filters?.search !== false ? groupSearch(input, maxChars) : null;
-  const compacted = grouped === null ? compactLines(input, processor, { intent, sessionFiles, filters, maxDirectoryEntries }) : { omittedLines: 0, omittedByReason: createFilterState() };
-  const output = grouped ?? boundedOutput(compacted.text, maxChars);
-  const originalBytes = bytes(input); const outputBytes = bytes(output);
+  let compacted = grouped === null ? compactLines(input, processor, { intent, sessionFiles, filters, maxDirectoryEntries }) : { omittedLines: 0, omittedByReason: createFilterState() };
+  let output = grouped ?? boundedOutput(compacted.text, maxChars);
+  const originalBytes = bytes(input);
+  let outputBytes = bytes(output);
+  if (!protectedInput && Number.isInteger(maxChars) && maxChars >= 500 && input.length > maxChars &&
+      (output.length > maxChars || outputBytes >= originalBytes)) {
+    // In rare cases generated summary text consumes more bytes than it saves.
+    // Clip the original directly rather than return an over-budget result.
+    output = boundedOutput(input, maxChars);
+    outputBytes = bytes(output);
+    compacted = { omittedLines: 0, omittedByReason: createFilterState() };
+  }
   const changed = !protectedInput && outputBytes < originalBytes;
   const estimatedOriginalTokens = Math.ceil(originalBytes / 4);
   const estimatedOutputTokens = changed ? Math.ceil(outputBytes / 4) : estimatedOriginalTokens;
