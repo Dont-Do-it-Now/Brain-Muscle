@@ -35,16 +35,29 @@ function groupSearch(input, maxChars) {
   const lines = input.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.trim());
   const groups = new Map();
   const others = [];
+  // Every output line contributes its UTF-16 length and a newline, except
+  // for the last line. Count as we group instead of building a full string
+  // which will be immediately discarded when the output exceeds the budget.
+  const measureLength = Number.isInteger(maxChars) && maxChars >= 500 && input.length > maxChars;
+  let fullLength = -1;
   for (const line of lines) {
     const match = line.match(SEARCH_MATCH);
-    if (!match || /^\d+$/.test(match[1])) { others.push(line); continue; }
-    if (!groups.has(match[1])) groups.set(match[1], []);
-    groups.get(match[1]).push(`${match[2]}:${match[3]}`);
+    if (!match || /^\d+$/.test(match[1])) { others.push(line); if (measureLength) fullLength += line.length + 1; continue; }
+    let found = groups.get(match[1]);
+    if (!found) {
+      found = [];
+      groups.set(match[1], found);
+      if (measureLength) fullLength += match[1].length + 1;
+    }
+    const entry = `${match[2]}:${match[3]}`;
+    found.push(entry);
+    if (measureLength) fullLength += entry.length + 1;
   }
   const matches = lines.length - others.length;
   if (!matches || matches < lines.length * 0.8) return null;
-  const full = [...others, ...[...groups].flatMap(([file, found]) => [file, ...found])].join("\n");
-  if (!Number.isInteger(maxChars) || maxChars < 500 || full.length <= maxChars) return full;
+  // Grouping cannot make output longer than the original input, so a
+  // fitting input needs no additional length accounting.
+  if (!measureLength || fullLength <= maxChars) return [...others, ...[...groups].flatMap(([file, found]) => [file, ...found])].join("\n");
   // 가운데를 자르면 경로 없는 줄이 남으므로 줄 단위로 담는다.
   const output = [];
   let budget = maxChars - 120;

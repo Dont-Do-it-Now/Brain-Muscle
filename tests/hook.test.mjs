@@ -219,3 +219,19 @@ test("normalization preserves non-CSI escapes and meaningful whitespace while re
   assert.equal(result.changed, true);
   assert.equal(result.output, "plain line\ncolored\nembeddedcarriage\nline \u2028\n\u001b]not-csi\n\u001bXpartial escape\n    indented\n");
 });
+
+test("grouped search clips by exact UTF-16 length and preserves file/order metadata", () => {
+  const path = "C:\\long\\한글\\project\\file.mjs";
+  const matches = Array.from({ length: 12 }, (_, i) => `${i + 1}:${i % 2 ? "😀" : "한글"} ${"x".repeat(40)}`);
+  const text = ["\uFEFFnotice: heading", ...matches.map((line) => `${path}:${line}`), "999:1:not a file", "other.ts:2:tail"].join("\r\n");
+  const prefix = ["notice: heading", "999:1:not a file", path];
+  const tail = ["other.ts", "2:tail"];
+  const full = [...prefix, ...matches, ...tail].join("\n");
+  for (const maxChars of [0, 499, full.length, full.length + 1, Infinity]) {
+    assert.equal(compressToolOutput(text, { command: "rg x", maxChars }).output, full);
+  }
+  assert.equal(compressToolOutput(text, { command: "rg x", maxChars: full.length - 1 }).output,
+    [...prefix, ...matches.slice(0, 9), ...tail, "[BM] search: 1개 파일의 일치 3건 생략."].join("\n"));
+  assert.equal(compressToolOutput(text, { command: "rg x", maxChars: 500 }).output,
+    [...prefix, ...matches.slice(0, 6), ...tail, "[BM] search: 1개 파일의 일치 6건 생략."].join("\n"));
+});
