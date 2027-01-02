@@ -35,3 +35,36 @@ test("JSON arrays of repeated cookie header values preserve array structure", ()
   assert.equal(redact(input), expected);
   assert.equal(redact(expected), expected);
 });
+
+test("truncated explicit JSON or shell cookie headers fail closed", () => {
+  const fixtures = [
+    ['retained {"Cookie":"fixture session=synthetic-private tail', 'retained {"Cookie":"[REDACTED]"'],
+    [String.raw`{"set-cookie":"fixture \" value trailing` + "\\", '{"set-cookie":"[REDACTED]"'],
+    ["-H 'Cookie: fixture session=synthetic-private tail", "-H 'Cookie: [REDACTED]'"],
+    ['--header="Set-Cookie: fixture session=synthetic-private tail', '--header="Set-Cookie: [REDACTED]"'],
+    ['{"set-cookie":["fixture-one; Secure", "fixture-two tail', '{"set-cookie":["[REDACTED]"]'],
+    ['{"set-cookie":["fixture-one",', '{"set-cookie":["[REDACTED]"]'],
+  ];
+  for(const [raw,expected] of fixtures){assert.equal(redact(raw),expected);assert.equal(redact(expected),expected);}
+  assert.equal(redact('{"X-Cookie":"ordinary unterminated'), '{"X-Cookie":"ordinary unterminated');
+});
+
+test("truncated cookie payload stays out of recovery objects and both indexes", async t => {
+ const { mkdtempSync,readFileSync,rmSync }=await import('node:fs');
+ const { tmpdir }=await import('node:os');const { join }=await import('node:path');
+ const {ContextStore}=await import('../src/context-store.mjs');
+ const {storeOriginal,recover}=await import('../src/context.mjs');
+ const {DEFAULT_CONFIG,writeConfig}=await import('../src/config.mjs');
+ const root=mkdtempSync(join(tmpdir(),'bm-cookie-fixture-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ writeConfig({...DEFAULT_CONFIG,contextOptimization:{...DEFAULT_CONFIG.contextOptimization,storage:{...DEFAULT_CONFIG.contextOptimization.storage,minFreeDiskMiB:1,trigramIndex:true}}},'project',root);
+ const raw='retaineddiagnostic {"Set-Cookie":["sid=fixtureprivateone", "sid=fixtureprivatetwo tail';
+ const expected='retaineddiagnostic {"Set-Cookie":["[REDACTED]"]';
+ const saved=storeOriginal(raw,root);assert.equal(readFileSync(saved.path,'utf8'),expected);assert.equal(recover(saved.reference,root),expected);
+ const store=new ContextStore(root);try{
+  store.ensureSession({id:'synthetic-session'});const indexed=store.index('synthetic-session',raw,{label:'{"Cookie":"fixtureprivatelabel',maintain:false});
+  assert.equal(indexed.stored,true);assert.equal(store.restore(indexed.sourceId),expected);
+  assert.equal(store.db.prepare('SELECT label FROM sources WHERE id = ?').get(indexed.sourceId).label,'{"Cookie":"[REDACTED]"');
+  for(const table of ['chunks_fts','chunks_fts_trigram'])assert.equal(store.db.prepare(`SELECT text FROM ${table} WHERE source_id = ?`).get(indexed.sourceId).text,expected);
+  assert.equal(store.search('fixtureprivateone','synthetic-session').length,0);assert.equal(store.search('fixtureprivatetwo','synthetic-session').length,0);assert.equal(store.search('retaineddiagnostic','synthetic-session').length,1);
+ }finally{store.close();}
+});

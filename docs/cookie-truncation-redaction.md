@@ -1,0 +1,7 @@
+# Redact explicit cookie headers truncated at end of tool output
+
+Complete JSON cookie strings/arrays, shell headers and raw headers were already masked, but a stream cut inside a JSON string, repeated-cookie array or quoted shell header could retain private values in recovery storage and search indexes. A deterministic quote/escape scan now fails closed at EOF for those explicit fields. Truncated repeated arrays collapse to one redaction marker because their full shape is unknowable. Complete supported forms, empty complete values, and ordinary non-header mentions remain unchanged. This handles known explicit prefixes, not arbitrary secrets or an entire JSON parser.
+
+Node 18.20.8 actual local SQLite/recovery tests: focused baseline 4/5→5/5, full candidate 193 passed + 2 skipped, 0 failed. The new integration test verifies both FTS tables, recovery file, restored index content, and stored label using disposable synthetic credentials only. No live sessions, keys, or provider calls.
+
+31 paired batches of ten operations, CPU5, same generated text. Exact outputs for ordinary and complete cookies; truncated output intentionally changes. Wall P50/P95/P99 milliseconds ordinary 10.990/13.418/84.708 → 11.055/12.648/34.406; complete 10.931/12.883/14.068 → 13.419/16.900/17.893; cookie mentions without fields 11.735/13.940/42.749 → 12.426/29.516/43.591; 100k truncated 35.696/72.964/124.442 → 43.552/54.658/59.586. Extra scanning is a deliberate privacy cost, no speed claim. Reproduce `node scripts/bench-cookie-truncation.mjs /path/to/baseline/src/redact.mjs`.
