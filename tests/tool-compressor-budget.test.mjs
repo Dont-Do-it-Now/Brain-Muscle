@@ -87,3 +87,17 @@ test("single-match groups preserve file order and exact omitted counts", () => {
     "[BM] search: 88개 파일의 일치 88건 생략."
   ].join("\n"));
 });
+
+test("mixed command sequences do not apply one command's lossy filter to another", () => {
+  const input = ["ok 1 - fixture","ok 2 - source literal","ok 3 - another source literal", "PASS unrelated file line"].join("\n");
+  const mixed = compressToolOutput(input, {command:"npm test && cat fixture.txt"});
+  assert.equal(mixed.processor,"generic");
+  assert.equal(mixed.output,input);
+  const report = compressToolOutput("index abcdef..123456 100644\nsource file\n" .repeat(80), {command:"git diff; cat manifest.txt"});
+  assert.equal(report.processor,"generic");
+  assert.ok(report.output.includes("index abcdef..123456 100644"));
+  assert.equal(compressToolOutput(input,{command:"npm test; pnpm test"}).processor,"test");
+  assert.equal(compressToolOutput(input,{command:"node -e for(let i=0;i<100;i++)console.log(i) pytest",directArgv:true}).processor,"test");
+  assert.equal(compressToolOutput(input,{command:"cd src && npm test | grep fail"}).processor,"test");
+  assert.equal(compressToolOutput(input,{command:"cd src && ls -la | sort; find . -name '*.mjs'"}).processor,"directory");
+});

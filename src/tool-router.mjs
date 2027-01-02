@@ -41,7 +41,7 @@ export async function routeToolRequest(request = {}, { cwd, provider = "unknown"
   const context = loadConfig(cwd).context;
   const settings = context.compression;
   const originalBytes = Buffer.byteLength(raw, "utf8");
-  const measured = context.enabled === false ? null : compressToolOutput(raw, { command: classification.command, maxChars: request.maxChars || settings.maxChars, intent: request.intent || "", sessionFiles: request.sessionFiles || [], filters: settings.filters });
+  const measured = context.enabled === false ? null : compressToolOutput(raw, { command: classification.command, maxChars: request.maxChars || settings.maxChars, intent: request.intent || "", sessionFiles: request.sessionFiles || [], filters: settings.filters, directArgv: true });
   const recoveryNotice = (reference) => `\n\n[BM recovery: ${reference}]`;
   const noticeBytes = Buffer.byteLength(recoveryNotice(`sha256:${"0".repeat(64)}`), "utf8");
   const changed = Boolean(measured?.changed && measured.originalBytes - measured.outputBytes - noticeBytes >= Math.max(1, settings.minSavedBytes));

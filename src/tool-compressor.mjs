@@ -132,8 +132,25 @@ const DEFAULT_DIRECTORY_LIMIT = 80;
 function bytes(value) { return Buffer.byteLength(value, "utf8"); }
 function protectedLine(line) { return PROTECTED.test(line); }
 
-export function detectCommandProcessor(command = "") {
+function singleCommandProcessor(command) {
   return PROCESSORS.find((item) => item.pattern.test(command))?.name || "generic";
+}
+
+export function detectCommandProcessor(command = "", { directArgv = false } = {}) {
+  // Command output does not carry boundaries between sequential stages.
+  // A test/git/package filter must not consume a later cat/echo result.
+  // Treat ambiguous separators conservatively: generic compaction retains
+  // recoverability without applying any one stage's specialized filter.
+  if (!directArgv && /[;\n]|&&|\|\|/.test(command)) {
+    const stages = command.split(/[;\n]|&&|\|\|/).map((part) => part.trim())
+      .filter((part) => part && !/^(?:cd|pushd|popd|Set-Location)\b/i.test(part));
+    if (stages.length > 1) {
+      const processor = singleCommandProcessor(stages[0]);
+      return stages.every((stage) => singleCommandProcessor(stage) === processor) ? processor : "generic";
+    }
+  }
+  // Single pipelines retain the existing precedence (e.g. test | grep).
+  return singleCommandProcessor(command);
 }
 
 function normalizeLine(line) {
@@ -374,11 +391,11 @@ function boundedOutput(value, maxChars) {
   return safePrefix(value, headCount) + marker + rescuePart + safeSuffix(value, tailCount);
 }
 
-export function compressToolOutput(input, { command = "", maxChars = 8800, protectedInput = false, intent = "", sessionFiles = [], filters = {}, maxDirectoryEntries = DEFAULT_DIRECTORY_LIMIT } = {}) {
+export function compressToolOutput(input, { command = "", maxChars = 8800, protectedInput = false, intent = "", sessionFiles = [], filters = {}, maxDirectoryEntries = DEFAULT_DIRECTORY_LIMIT, directArgv = false } = {}) {
   if (typeof input !== "string") {
     return { output: input, changed: false, processor: "generic", omittedLines: 0, omittedByReason: {}, originalBytes: 0, outputBytes: 0, estimatedOriginalTokens: 0, estimatedOutputTokens: 0, savedEstimatedTokens: 0, recoveryRequired: false, protectedReasons: ["non-text"] };
   }
-  const processor = detectCommandProcessor(command);
+  const processor = detectCommandProcessor(command, { directArgv });
   const grouped = processor === "search" && filters?.search !== false ? groupSearch(input, maxChars) : null;
   let compacted = grouped === null ? compactLines(input, processor, { intent, sessionFiles, filters, maxDirectoryEntries }) : { omittedLines: 0, omittedByReason: createFilterState() };
   let output = grouped ?? boundedOutput(compacted.text, maxChars);
