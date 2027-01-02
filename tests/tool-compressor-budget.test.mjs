@@ -101,3 +101,21 @@ test("mixed command sequences do not apply one command's lossy filter to another
   assert.equal(compressToolOutput(input,{command:"cd src && npm test | grep fail"}).processor,"test");
   assert.equal(compressToolOutput(input,{command:"cd src && ls -la | sort; find . -name '*.mjs'"}).processor,"directory");
 });
+
+test("quoted and unquoted command arguments never select an unrelated lossy output filter", () => {
+  const payload = ["ok 1 - literal document", "PASS source text", "ok 2 - ordinary content"].join("\n");
+  for (const command of ['echo "npm test"', "printf 'git diff'", 'cat "npm test.txt"', 'echo npm test', 'echo "npm test; git diff"']) {
+    const result = compressToolOutput(payload, {command});
+    assert.equal(result.processor, "generic", command);
+    assert.equal(result.output, payload, command);
+  }
+  assert.equal(compressToolOutput(payload, {command:'rg -n "npm test" src'}).processor, "search");
+  assert.equal(compressToolOutput(payload, {command:'grep -n npm test'}).processor, "search");
+  assert.equal(compressToolOutput(payload, {command:'npm test | grep "git diff"'}).processor, "test");
+  assert.equal(compressToolOutput(payload, {command:'cd src && git diff | grep "npm test"'}).processor, "git");
+  assert.equal(compressToolOutput(payload, {command:'ls -la | sort; find . -name "*.mjs"'}).processor, "directory");
+  assert.equal(compressToolOutput(payload, {command:'CI=1 npm test'}).processor, "test");
+  assert.equal(compressToolOutput(payload, {command:'env CI=1 npm test'}).processor, "test");
+  assert.equal(compressToolOutput(payload, {command:'LABEL="npm test" echo fixture'}).processor, "generic");
+  assert.equal(compressToolOutput(payload, {command:'echo "npm test'}).processor, "generic");
+});

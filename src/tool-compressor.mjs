@@ -136,21 +136,78 @@ function singleCommandProcessor(command) {
   return PROCESSORS.find((item) => item.pattern.test(command))?.name || "generic";
 }
 
-export function detectCommandProcessor(command = "", { directArgv = false } = {}) {
-  // Command output does not carry boundaries between sequential stages.
-  // A test/git/package filter must not consume a later cat/echo result.
-  // Treat ambiguous separators conservatively: generic compaction retains
-  // recoverability without applying any one stage's specialized filter.
-  if (!directArgv && /[;\n]|&&|\|\|/.test(command)) {
-    const stages = command.split(/[;\n]|&&|\|\|/).map((part) => part.trim())
-      .filter((part) => part && !/^(?:cd|pushd|popd|Set-Location)\b/i.test(part));
-    if (stages.length > 1) {
-      const processor = singleCommandProcessor(stages[0]);
-      return stages.every((stage) => singleCommandProcessor(stage) === processor) ? processor : "generic";
+// Classification only: never execute or rewrite a command. Hide quoted
+// arguments so text such as 'npm test' or a separator inside a search term
+// cannot choose a lossy processor. Ambiguous unfinished quoting is generic.
+function maskShellArguments(command) {
+  if (!/['"`\\]/.test(command)) return command;
+  let masked = "";
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < command.length) { i++; continue; }
+      if (ch === quote) quote = "";
+    } else if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      masked += "@"; // not whitespace: a quoted executable is ambiguous
+    } else if (ch === "\\" && i + 1 < command.length && /['"`;&|\s]/.test(command[i + 1])) {
+      masked += "@";
+      i++;
+    } else {
+      masked += ch;
     }
   }
-  // Single pipelines retain the existing precedence (e.g. test | grep).
-  return singleCommandProcessor(command);
+  return quote ? null : masked;
+}
+
+// The shell route requires an executable-position match, not a search
+// through arbitrary unquoted arguments. Compile this bounded list once.
+const SHELL_PROCESSORS = PROCESSORS.map((item) => item.name === "directory" ? item : {
+  name: item.name,
+  pattern: new RegExp(`^(?:${item.pattern.source})`, item.pattern.flags),
+});
+
+function executableStart(stage) {
+  // Common simple environment prefixes are not command arguments. Other
+  // wrappers/options remain generic rather than guessing a command.
+  const trimmed = stage.trim();
+  if (!trimmed.includes("=") && !/^env\s/i.test(trimmed)) return trimmed;
+  return trimmed.replace(/^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*/i, "");
+}
+
+function shellSegmentProcessor(command) {
+  const stages = command.includes("|") ? command.split("|").map(executableStart) : null;
+  const single = stages ? "" : executableStart(command);
+  for (const item of SHELL_PROCESSORS) {
+    if (item.name === "directory") {
+      if (item.pattern.test(command)) return item.name;
+      continue;
+    }
+    // Existing precedence is retained across actual pipeline stages.
+    if (stages ? stages.some((stage) => item.pattern.test(stage)) : item.pattern.test(single)) return item.name;
+  }
+  return "generic";
+}
+
+export function detectCommandProcessor(command = "", { directArgv = false } = {}) {
+  // Direct argv is already bounded by the MCP caller and intentionally
+  // retains the established processor selection.
+  if (directArgv) return singleCommandProcessor(command);
+  const masked = maskShellArguments(command);
+  if (masked === null) return "generic";
+  // Sequential stages do not carry output boundaries. Never apply one
+  // stage's lossy filter to a later heterogeneous stage's output.
+  if (/[;\n]|&&|\|\|/.test(masked)) {
+    const stages = masked.split(/[;\n]|&&|\|\|/).map((part) => part.trim())
+      .filter((part) => part && !/^(?:cd|pushd|popd|Set-Location)\b/i.test(part));
+    if (stages.length > 1) {
+      const processor = shellSegmentProcessor(stages[0]);
+      return stages.every((stage) => shellSegmentProcessor(stage) === processor) ? processor : "generic";
+    }
+    if (stages.length === 1) return shellSegmentProcessor(stages[0]);
+  }
+  return shellSegmentProcessor(masked);
 }
 
 function normalizeLine(line) {
