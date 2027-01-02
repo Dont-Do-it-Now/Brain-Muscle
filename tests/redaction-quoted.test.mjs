@@ -68,6 +68,18 @@ test("quoted secrets stay redacted in real recovery files, context and both sear
     assert.equal(store.search("SYNTHETICprivateHeader", "synthetic-session").length, 0);
     assert.equal(store.search("SYNTHETICprivateCookie", "synthetic-session").length, 0);
     assert.equal(store.search("retaineddiagnostic", "synthetic-session").length, 1);
+    const truncated = 'retainedtruncatedtext password="synthetic-truncated first synthetic-truncated tail';
+    const truncatedExpected = 'retainedtruncatedtext password="[REDACTED]"';
+    const truncatedSaved = storeOriginal(truncated, root);
+    assert.equal(readFileSync(truncatedSaved.path, "utf8"), truncatedExpected);
+    assert.equal(recover(truncatedSaved.reference, root), truncatedExpected);
+    const truncatedIndexed = store.index("synthetic-session", truncated, {label: 'token="synthetic-truncated label', maintain: false});
+    assert.equal(store.restore(truncatedIndexed.sourceId), truncatedExpected);
+    assert.equal(store.db.prepare("SELECT label FROM sources WHERE id = ?").get(truncatedIndexed.sourceId).label, 'token="[REDACTED]"');
+    for (const table of ["chunks_fts", "chunks_fts_trigram"]) {
+      assert.equal(store.db.prepare(`SELECT text FROM ${table} WHERE source_id = ?`).get(truncatedIndexed.sourceId).text, truncatedExpected);
+    }
+    assert.equal(store.search("synthetic-truncated", "synthetic-session").length, 0);
   } finally { store.close(); }
 });
 
@@ -107,4 +119,23 @@ test("common explicit connection-URI credentials redact while endpoints remain i
   }
   assert.equal(redact("https://localhost:443/foo"), "https://localhost:443/foo");
   assert.equal(redact("postgresql://localhost:5432/db"), "postgresql://localhost:5432/db");
+});
+
+test("truncated quoted assignment cannot leak remaining credential words", () => {
+  for (const input of [
+    'response password="synthetic-first synthetic-tail',
+    "response password='synthetic-first synthetic-tail",
+    'response "token": "synthetic-first synthetic-tail',
+    'response access_key="synthetic-first\nsynthetic-tail',
+    'response secret="synthetic-first synthetic-tail\\',
+  ]) {
+    const output = redact(input);
+    assert.ok(output.startsWith("response "), output);
+    assert.ok(output.includes("[REDACTED]"), output);
+    assert.ok(!output.includes("synthetic-"), output);
+    assert.equal(redact(output), output);
+  }
+  assert.equal(redact('response password="complete phrase" next=visible'), 'response password="[REDACTED]" next=visible');
+  const long = 'response password="' + String.raw`fixture\"`.repeat(10000) + "synthetic-tail";
+  assert.equal(redact(long), 'response password="[REDACTED]"');
 });

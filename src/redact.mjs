@@ -1,8 +1,9 @@
 const NAME = "api[_-]?key|access[_-]?key|token|password|passwd|secret";
 // Match complete quoted values, including escaped delimiters and spaces.
 // The alternatives consume either an escape or one non-quote/non-backslash
-// character; unquoted single-token matching retains its previous boundaries.
-const ASSIGNMENT = new RegExp(String.raw`(["']?)(${NAME})\1(\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])+"|'(?:\\[\s\S]|[^'\\])+'|[^"',;\s}]+)`, "gi");
+// character. A truncated quoted value consumes the remaining text before any
+// unquoted single-token match; an unknown boundary must not expose its tail.
+const ASSIGNMENT = new RegExp(String.raw`(["']?)(${NAME})\1(\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])+"|'(?:\\[\s\S]|[^'\\])+'|"(?:\\[\s\S]|[^"\\])*(?:\\)?(?![\s\S])|'(?:\\[\s\S]|[^'\\])*(?:\\)?(?![\s\S])|[^"',;\s}]+)`, "gi");
 const PLAIN = new RegExp(`(${NAME})(\\s*[:=]\\s*)(?!["']?\\[REDACTED\\](?:["'\\s,;]|$))([^\\s,;]+)`, "gi");
 const KNOWN = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})/g;
 const URL_AUTH = /((?:https?|postgres(?:ql)?|mysql|mariadb|rediss?|mongodb(?:\+srv)?|amqps?):\/\/)[^:\s/@]+:[^@\s/]+@/gi;
