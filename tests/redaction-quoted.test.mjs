@@ -49,8 +49,8 @@ test("quoted secrets stay redacted in real recovery files, context and both sear
     contextOptimization: { ...DEFAULT_CONFIG.contextOptimization,
       storage: { ...DEFAULT_CONFIG.contextOptimization.storage, minFreeDiskMiB: 1, trigramIndex: true } }
   }, "project", root);
-  const text = JSON.stringify({ password: 'syntheticprivate marker tail "quoted"', Authorization: "Basic SYNTHETICprivateHeader==", ordinary: "retaineddiagnostic" });
-  const expected = JSON.stringify({ password: "[REDACTED]", Authorization: "Basic [REDACTED]", ordinary: "retaineddiagnostic" });
+  const text = JSON.stringify({ password: 'syntheticprivate marker tail "quoted"', Authorization: "Basic SYNTHETICprivateHeader==", Cookie: "sid=SYNTHETICprivateCookie; other=fixture", ordinary: "retaineddiagnostic" });
+  const expected = JSON.stringify({ password: "[REDACTED]", Authorization: "Basic [REDACTED]", Cookie: "[REDACTED]", ordinary: "retaineddiagnostic" });
   const saved = storeOriginal(text, root);
   assert.equal(readFileSync(saved.path, "utf8"), expected);
   assert.equal(recover(saved.reference, root), expected);
@@ -66,6 +66,7 @@ test("quoted secrets stay redacted in real recovery files, context and both sear
     }
     assert.equal(store.search("syntheticprivate", "synthetic-session").length, 0);
     assert.equal(store.search("SYNTHETICprivateHeader", "synthetic-session").length, 0);
+    assert.equal(store.search("SYNTHETICprivateCookie", "synthetic-session").length, 0);
     assert.equal(store.search("retaineddiagnostic", "synthetic-session").length, 1);
   } finally { store.close(); }
 });

@@ -10,9 +10,30 @@ const URL_AUTH = /((?:https?|postgres(?:ql)?|mysql|mariadb|rediss?|mongodb(?:\+s
 // Authorization schemes in explicit header fields, including short Bearer values.
 const AUTH_HEADER = /((?:^|[\s{,'"])[\x27"]?(?:proxy-)?authorization[\x27"]?[ \t]*[:=][ \t]*[\x27"]?(?:basic|bearer)[ \t]+)[A-Za-z0-9._~+/-]+=*/gim;
 
+// Cookie values can include several unrelated credentials and attributes.
+// Redact the complete explicit header, rather than guessing cookie names.
+// Keep JSON and shell quoting intact; do not match X-Cookie or prose.
+const COOKIE_JSON = /((?:"(?:set-)?cookie"|'(?:set-)?cookie')[ \t]*:[ \t]*)("(?:\\[\s\S]|[^"\\])+"|'(?:\\[\s\S]|[^'\\])+')/gi;
+const COOKIE_JSON_ARRAY = /("(?:set-)?cookie"[ \t]*:[ \t]*)(\[\s*(?:"(?:\\[\s\S]|[^"\\])*"\s*,\s*)*"(?:\\[\s\S]|[^"\\])*"\s*\])/gi;
+const COOKIE_RAW = /(^[ \t]*(?:[<>][ \t]*)?(?:set-)?cookie[ \t]*:[ \t]*)\S[^\r\n]*/gim;
+const COOKIE_SHELL = /((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=))("(?:set-)?cookie[ \t]*:[ \t]*(?:\\[\s\S]|[^"\\])+"|'(?:set-)?cookie[ \t]*:[ \t]*(?:\\[\s\S]|[^'\\])+')/gim;
+function redactCookies(text) {
+  if (!/cookie/i.test(text)) return text;
+  return text
+    .replace(COOKIE_JSON_ARRAY, (_, prefix, values) =>
+      prefix + values.replace(/"(?:\\[\s\S]|[^"\\])+"/g, '"[REDACTED]"'))
+    .replace(COOKIE_JSON, (_, prefix, value) => `${prefix}${value[0]}[REDACTED]${value[0]}`)
+    .replace(COOKIE_SHELL, (_, prefix, value) => {
+      const colon = value.indexOf(":");
+      const header = /^.*?:[ \t]*/.exec(value.slice(0, -1))?.[0] || value.slice(0, colon + 1);
+      return `${prefix}${header}[REDACTED]${value[0]}`;
+    })
+    .replace(COOKIE_RAW, "$1[REDACTED]");
+}
+
 // 알려진 형태의 비밀값만 가린다. 모든 비밀을 찾는다고 보장하지 않는다.
 export function redact(text) {
-  return String(text || "")
+  return redactCookies(String(text || ""))
     .replace(URL_AUTH, "$1[REDACTED]@")
     .replace(AUTH_HEADER, "$1[REDACTED]")
     .replace(ASSIGNMENT, (_, keyQuote, name, separator, value) => {
