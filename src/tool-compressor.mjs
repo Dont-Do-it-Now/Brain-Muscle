@@ -30,6 +30,34 @@ const PROCESSORS = [
 // '경로:줄번호:내용'. Windows 드라이브 문자(E:\)를 경로에 포함한다.
 const SEARCH_MATCH = /^((?:[A-Za-z]:)?[^:]+):(\d+):(.*)$/;
 
+// The common line has exactly the same delimiter grammar as SEARCH_MATCH.
+// Parse positions rather than allocating a RegExp result and three captures.
+// Unusual line terminators retain the regex's exact end-anchor behavior.
+function asciiDigits(value, start, end) {
+  if (start >= end) return false;
+  for (let i = start; i < end; i++) {
+    const ch = value.charCodeAt(i);
+    if (ch < 48 || ch > 57) return false;
+  }
+  return true;
+}
+
+function searchPathEnd(line) {
+  const first = line.indexOf(":");
+  if (first <= 0) return -1;
+  const second = line.indexOf(":", first + 1);
+  if (second < 0) return -1;
+  // Prefer the optional ASCII Windows drive prefix only when the rest
+  // of the expression can match; otherwise the original regex backtracks.
+  const initial = line.charCodeAt(0) | 32;
+  if (first === 1 && initial >= 97 && initial <= 122 && second > first + 1) {
+    const third = line.indexOf(":", second + 1);
+    if (third >= 0 && asciiDigits(line, second + 1, third)) return second;
+  }
+  if (!asciiDigits(line, first + 1, second) || asciiDigits(line, 0, first)) return -1;
+  return first;
+}
+
 // 경로를 파일마다 한 번만 쓴다. 검색 형식이 80% 미만이면 null.
 function groupSearch(input, maxChars) {
   const lines = input.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.trim());
@@ -41,23 +69,39 @@ function groupSearch(input, maxChars) {
   const measureLength = Number.isInteger(maxChars) && maxChars >= 500 && input.length > maxChars;
   let fullLength = -1;
   for (const line of lines) {
-    const match = line.match(SEARCH_MATCH);
-    if (!match || /^\d+$/.test(match[1])) { others.push(line); if (measureLength) fullLength += line.length + 1; continue; }
-    let found = groups.get(match[1]);
-    if (!found) {
-      found = [];
-      groups.set(match[1], found);
-      if (measureLength) fullLength += match[1].length + 1;
+    let file, entry;
+    if (/[\r\u2028\u2029]/.test(line)) {
+      const match = line.match(SEARCH_MATCH);
+      if (match && !/^\d+$/.test(match[1])) {
+        file = match[1];
+        entry = `${match[2]}:${match[3]}`;
+      }
+    } else {
+      const pathEnd = searchPathEnd(line);
+      if (pathEnd >= 0) {
+        file = line.slice(0, pathEnd);
+        entry = line.slice(pathEnd + 1);
+      }
     }
-    const entry = `${match[2]}:${match[3]}`;
-    found.push(entry);
+    if (file === undefined) { others.push(line); if (measureLength) fullLength += line.length + 1; continue; }
+    const found = groups.get(file);
+    // Most broad searches may have only one match in each file. Store
+    // that match directly and allocate a list only when a second arrives.
+    if (found === undefined) {
+      groups.set(file, entry);
+      if (measureLength) fullLength += file.length + 1;
+    } else if (typeof found === "string") {
+      groups.set(file, [found, entry]);
+    } else {
+      found.push(entry);
+    }
     if (measureLength) fullLength += entry.length + 1;
   }
   const matches = lines.length - others.length;
   if (!matches || matches < lines.length * 0.8) return null;
   // Grouping cannot make output longer than the original input, so a
   // fitting input needs no additional length accounting.
-  if (!measureLength || fullLength <= maxChars) return [...others, ...[...groups].flatMap(([file, found]) => [file, ...found])].join("\n");
+  if (!measureLength || fullLength <= maxChars) return [...others, ...[...groups].flatMap(([file, found]) => typeof found === "string" ? [file, found] : [file, ...found])].join("\n");
   // 가운데를 자르면 경로 없는 줄이 남으므로 줄 단위로 담는다.
   const output = [];
   let budget = maxChars - 120;
@@ -65,6 +109,11 @@ function groupSearch(input, maxChars) {
   let omittedOthers = 0; let omittedMatches = 0; let omittedFiles = 0;
   for (const line of others) if (fits(line.length + 1)) output.push(line); else omittedOthers += 1;
   for (const [file, found] of groups) {
+    if (typeof found === "string") {
+      if (fits(file.length + 1 + found.length + 1)) output.push(file, found);
+      else { omittedMatches += 1; omittedFiles += 1; }
+      continue;
+    }
     let headed = false; let omitted = 0;
     for (const line of found) {
       if (!fits(line.length + 1 + (headed ? 0 : file.length + 1))) { omitted += 1; continue; }

@@ -51,3 +51,39 @@ test("rescued Unicode diagnostics cannot duplicate bytes and defeat clipping", (
     }
   }
 });
+
+test("grouped search keeps drive-prefix backtracking and unusual separators exact", () => {
+  const input = [
+    "C:\\dir\\file.ts:1:one", "C:\\dir\\file.ts:2:two",
+    "C:12:short", "C:13:shorter", "123:7:numeric path",
+    "C:x:42:drive-path", "C:x:43:another", "file:1:normal",
+    "file:2:second", "file:3:third", "file:4:line\u2028", "file:5:final"
+  ].join("\n");
+  const result = compressToolOutput(input, {command:"rg -n needle"});
+  assert.equal(result.changed, true);
+  assert.equal(result.output, [
+    "123:7:numeric path", "file:4:line\u2028",
+    "C:\\dir\\file.ts", "1:one", "2:two", "C", "12:short", "13:shorter",
+    "C:x", "42:drive-path", "43:another", "file", "1:normal", "2:second",
+    "3:third", "5:final"
+  ].join("\n"));
+});
+
+test("grouped search clips complete entries with Windows and ordinary paths", () => {
+  const rows=Array.from({length:1000},(_,i)=>`${i%2===0?"C:\\src\\a.ts":"src/b.ts"}:${i+1}:fixture ${i} 😀`);
+  const result=compressToolOutput(rows.join("\r\n"),{command:"rg -n fixture", maxChars:500});
+  assert.ok(result.changed);
+  assert.ok(result.output.length<=500);
+  assert.match(result.output,/\[BM\] search:/);
+  assert.equal(Buffer.from(result.output,"utf8").toString("utf8"),result.output);
+  assert.match(result.output,/C:\\src\\a\.ts\n1:fixture 0 😀/);
+});
+
+test("single-match groups preserve file order and exact omitted counts", () => {
+  const rows=Array.from({length:100},(_,i)=>`file-${i}.ts:${i+1}:fixture message ${i}`);
+  const result=compressToolOutput(rows.join("\n"),{command:"rg -n fixture",maxChars:500});
+  assert.equal(result.output, [
+    ...Array.from({length:12},(_,i)=>`file-${i}.ts\n${i+1}:fixture message ${i}`),
+    "[BM] search: 88개 파일의 일치 88건 생략."
+  ].join("\n"));
+});
