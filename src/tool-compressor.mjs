@@ -58,6 +58,18 @@ function searchPathEnd(line) {
   return first;
 }
 
+// Reuse the existing non-match list as the full output accumulator.
+// Preserve insertion order without materializing map entries, per-file
+// arrays, a flattened list, and an additional spread copy.
+function joinFullSearchGroups(others, groups) {
+  for (const [file, found] of groups) {
+    others.push(file);
+    if (typeof found === "string") others.push(found);
+    else for (const entry of found) others.push(entry);
+  }
+  return others.join("\n");
+}
+
 // 경로를 파일마다 한 번만 쓴다. 검색 형식이 80% 미만이면 null.
 function groupSearch(input, maxChars) {
   const lines = input.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.trim());
@@ -101,7 +113,7 @@ function groupSearch(input, maxChars) {
   if (!matches || matches < lines.length * 0.8) return null;
   // Grouping cannot make output longer than the original input, so a
   // fitting input needs no additional length accounting.
-  if (!measureLength || fullLength <= maxChars) return [...others, ...[...groups].flatMap(([file, found]) => typeof found === "string" ? [file, found] : [file, ...found])].join("\n");
+  if (!measureLength || fullLength <= maxChars) return joinFullSearchGroups(others, groups);
   // 가운데를 자르면 경로 없는 줄이 남으므로 줄 단위로 담는다.
   const output = [];
   let budget = maxChars - 120;

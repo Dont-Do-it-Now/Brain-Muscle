@@ -119,3 +119,17 @@ test("quoted and unquoted command arguments never select an unrelated lossy outp
   assert.equal(compressToolOutput(payload, {command:'LABEL="npm test" echo fixture'}).processor, "generic");
   assert.equal(compressToolOutput(payload, {command:'echo "npm test'}).processor, "generic");
 });
+
+test("fitting grouped search builds a single ordered output array without per-group flattening", () => {
+  const files=Array.from({length:1000},(_,i)=>`src/project-long-prefix/file-${i}.ts`);
+  const input=["fixture header",...files.map(file=>`${file}:1:one`),...files.map(file=>`${file}:2:two`)].join("\n");
+  const expected=["fixture header",...files.flatMap(file=>[file,"1:one","2:two"])].join("\n");
+  let calls=0;const original=Array.prototype.flatMap;
+  try {
+    Array.prototype.flatMap=function(...args){calls++;return original.apply(this,args)};
+    const result=compressToolOutput(input,{command:"rg -n fixture",maxChars:1000000});
+    assert.equal(result.output,expected);
+    assert.equal(result.changed,true);
+  } finally {Array.prototype.flatMap=original;}
+  assert.equal(calls,0,"whole grouped output should not allocate a second flattened array");
+});
